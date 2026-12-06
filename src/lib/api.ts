@@ -78,6 +78,22 @@ export const api = {
 
   getMe: () => request<{ user: User; settings: PlantSettings }>('/api/auth/me'),
 
+  getWorkspace: (params?: { from?: string; to?: string }) => {
+    const qs = new URLSearchParams();
+    if (params?.from) qs.set('from', params.from);
+    if (params?.to) qs.set('to', params.to);
+    const query = qs.toString();
+    return request<{
+      settings: PlantSettings;
+      tanks: StorageTank[];
+      orders: SaleOrder[];
+      ledger: StockLedgerEntry[];
+      dashboardSummary: ReportsSummary | null;
+      reports: ReportsSummary | null;
+      users: User[];
+    }>(`/api/workspace${query ? `?${query}` : ''}`);
+  },
+
   getSettings: () => request<PlantSettings>('/api/settings'),
 
   updateSettings: (payload: {

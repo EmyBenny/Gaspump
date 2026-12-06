@@ -234,40 +234,37 @@ export default function App() {
 
   const loadWorkspaceData = useCallback(
     async (currentUser: User, from = dateFrom, to = dateTo) => {
-      const promises: Promise<unknown>[] = [
-        api.listTanks().then((tankList) => {
-          setTanks(tankList);
-          const lowAlerts = tankList.filter((t) => t.currentStockKg <= t.lowStockThresholdKg);
-          if (lowAlerts.length > 0) {
-            setNotifications((prev) => [
-              ...lowAlerts.map((t) => ({
-                id: `low-${t.id}`,
-                title: `Low LPG Stock: ${t.name}`,
-                detail: `${formatKg(t.currentStockKg)} remaining (below ${formatKg(t.lowStockThresholdKg)})`,
-                createdAt: t.updatedAt,
-                targetTab: (currentUser.role === 'ATTENDANT' ? 'ATTENDANT' : 'INVENTORY') as AppTab,
-                kind: 'ALERT' as const,
-                read: false,
-              })),
-              ...prev.filter((p) => !p.id.startsWith('low-')),
-            ]);
-          }
-        }),
-        api.listOrders({ limit: 300 }).then((orderList) => {
-          setOrders(orderList);
-        }),
-      ];
+      const workspace = await api.getWorkspace({ from, to });
+      setSettings(workspace.settings);
+      setTanks(workspace.tanks);
+      setOrders(workspace.orders);
+
+      const lowAlerts = workspace.tanks.filter(
+        (t) => t.currentStockKg <= t.lowStockThresholdKg
+      );
+      if (lowAlerts.length > 0) {
+        setNotifications((prev) => [
+          ...lowAlerts.map((t) => ({
+            id: `low-${t.id}`,
+            title: `Low LPG Stock: ${t.name}`,
+            detail: `${formatKg(t.currentStockKg)} remaining (below ${formatKg(t.lowStockThresholdKg)})`,
+            createdAt: t.updatedAt,
+            targetTab: (currentUser.role === 'ATTENDANT' ? 'ATTENDANT' : 'INVENTORY') as AppTab,
+            kind: 'ALERT' as const,
+            read: false,
+          })),
+          ...prev.filter((p) => !p.id.startsWith('low-')),
+        ]);
+      }
 
       if (currentUser.role === 'ADMIN' || currentUser.role === 'CASHIER') {
-        promises.push(api.listLedger(250).then(setLedger));
-        promises.push(api.getReportsSummary({ days: 7 }).then(setDashboardSummary));
-        promises.push(api.getReportsSummary({ from, to }).then(setReports));
+        setLedger(workspace.ledger);
+        setDashboardSummary(workspace.dashboardSummary);
+        setReports(workspace.reports);
       }
       if (currentUser.role === 'ADMIN') {
-        promises.push(api.listUsers().then(setStaffUsers));
+        setStaffUsers(workspace.users);
       }
-
-      await Promise.all(promises);
     },
     [dateFrom, dateTo]
   );
@@ -407,6 +404,7 @@ export default function App() {
     user: User;
     settings: PlantSettings;
   }) {
+    setBootError(null);
     setAuthToken(payload.token);
     setUser(payload.user);
     setSettings(payload.settings);
@@ -417,6 +415,7 @@ export default function App() {
   }
 
   function handleLogout() {
+    setBootError(null);
     setAuthToken(null);
     setUser(null);
     setOrders([]);

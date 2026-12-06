@@ -218,6 +218,23 @@ export function createApiApp(options: ApiAppOptions = {}): Express {
     });
   });
 
+  app.get('/api/workspace', requireAuth, (req: AuthenticatedRequest, res) => {
+    const role = req.authUser!.role;
+    const from = typeof req.query.from === 'string' ? req.query.from : undefined;
+    const to = typeof req.query.to === 'string' ? req.query.to : undefined;
+    const isOpsManager = role === 'ADMIN' || role === 'CASHIER';
+
+    res.json({
+      settings: getPlantSettings(),
+      tanks: listTanks(),
+      orders: listOrders({ limit: 300 }),
+      ledger: isOpsManager ? listStockLedger(250) : [],
+      dashboardSummary: isOpsManager ? getReportsSummary({ days: 7 }) : null,
+      reports: isOpsManager ? getReportsSummary({ from, to }) : null,
+      users: role === 'ADMIN' ? listUsers() : [],
+    });
+  });
+
   // Plant Settings
   app.get('/api/settings', requireAuth, (_req, res) => {
     res.json(getPlantSettings());
