@@ -1,0 +1,6 @@
+{
+  "name": "CalorGrid LPG",
+  "description": "Cooking Gas (LPG) Plant Management System with Cashier POS, Attendant Tablet Queue, Bulk Tank Inventory, and Sales Analytics.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

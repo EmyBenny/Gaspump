@@ -1,0 +1,227 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+/* ============================================================================
+   CalorGrid LPG — Design System Global CSS Variables (Shadcn/UI Style)
+   Primary: Deep Navy (#0F172A) · Accent: Emerald (#059669 / #10B981)
+   Status: Pending (Amber) · Completed (Emerald) · Cancelled (Rose)
+   ============================================================================ */
+
+:root {
+  --radius: 0.75rem;
+
+  /* Core Surfaces */
+  --background: #f8fafc;
+  --foreground: #0f172a;
+  --card: #ffffff;
+  --card-foreground: #0f172a;
+  --popover: #ffffff;
+  --popover-foreground: #0f172a;
+
+  /* Brand & Interactive */
+  --primary: #0f172a;
+  --primary-foreground: #f8fafc;
+  --secondary: #f1f5f9;
+  --secondary-foreground: #0f172a;
+  --muted: #f1f5f9;
+  --muted-foreground: #64748b;
+  --accent: #059669;
+  --accent-foreground: #ffffff;
+  --destructive: #e11d48;
+  --destructive-foreground: #ffffff;
+
+  /* Borders & Focus */
+  --border: #e2e8f0;
+  --input: #e2e8f0;
+  --ring: #059669;
+
+  /* Sidebar */
+  --sidebar: #ffffff;
+  --sidebar-foreground: #0f172a;
+  --sidebar-border: #e2e8f0;
+  --sidebar-accent: #f1f5f9;
+
+  /* Semantic Status Tokens */
+  --status-pending: #b45309;
+  --status-pending-bg: #fffbeb;
+  --status-pending-border: #fde68a;
+
+  --status-completed: #047857;
+  --status-completed-bg: #ecfdf5;
+  --status-completed-border: #a7f3d0;
+
+  --status-cancelled: #be123c;
+  --status-cancelled-bg: #fff1f2;
+  --status-cancelled-border: #fecdd3;
+
+  --status-progress: #0369a1;
+  --status-progress-bg: #f0f9ff;
+  --status-progress-border: #bae6fd;
+
+  /* Refined Shadows */
+  --shadow-soft: 0 1px 2px 0 rgba(15, 23, 42, 0.04), 0 1px 3px 0 rgba(15, 23, 42, 0.03);
+  --shadow-elevated: 0 10px 30px -10px rgba(15, 23, 42, 0.12), 0 4px 12px -4px rgba(15, 23, 42, 0.05);
+}
+
+.dark {
+  /* Core Surfaces */
+  --background: #090e1a;
+  --foreground: #f1f5f9;
+  --card: #0f172a;
+  --card-foreground: #f8fafc;
+  --popover: #0f172a;
+  --popover-foreground: #f8fafc;
+
+  /* Brand & Interactive */
+  --primary: #f8fafc;
+  --primary-foreground: #0f172a;
+  --secondary: #1e293b;
+  --secondary-foreground: #f1f5f9;
+  --muted: #1e293b;
+  --muted-foreground: #94a3b8;
+  --accent: #10b981;
+  --accent-foreground: #022c22;
+  --destructive: #f43f5e;
+  --destructive-foreground: #ffffff;
+
+  /* Borders & Focus */
+  --border: #1e293b;
+  --input: #334155;
+  --ring: #10b981;
+
+  /* Sidebar */
+  --sidebar: #0d1424;
+  --sidebar-foreground: #f1f5f9;
+  --sidebar-border: #1e293b;
+  --sidebar-accent: #1e293b;
+
+  /* Semantic Status Tokens */
+  --status-pending: #fbbf24;
+  --status-pending-bg: rgba(120, 53, 15, 0.35);
+  --status-pending-border: rgba(180, 83, 9, 0.6);
+
+  --status-completed: #34d399;
+  --status-completed-bg: rgba(6, 78, 59, 0.35);
+  --status-completed-border: rgba(5, 150, 105, 0.6);
+
+  --status-cancelled: #fb7185;
+  --status-cancelled-bg: rgba(136, 19, 55, 0.35);
+  --status-cancelled-border: rgba(225, 29, 72, 0.6);
+
+  --status-progress: #38bdf8;
+  --status-progress-bg: rgba(12, 74, 110, 0.35);
+  --status-progress-border: rgba(2, 132, 199, 0.6);
+
+  /* Refined Shadows */
+  --shadow-soft: 0 1px 2px 0 rgba(0, 0, 0, 0.28), 0 1px 3px 0 rgba(0, 0, 0, 0.22);
+  --shadow-elevated: 0 16px 36px -12px rgba(0, 0, 0, 0.55), 0 6px 16px -4px rgba(0, 0, 0, 0.35);
+}
+
+@theme inline {
+  --font-display: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: "DM Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-sidebar: var(--sidebar);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-accent: var(--sidebar-accent);
+
+  --shadow-soft: var(--shadow-soft);
+  --shadow-elevated: var(--shadow-elevated);
+}
+
+@layer base {
+  html {
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  body {
+    background-color: var(--background);
+    color: var(--foreground);
+    transition: background-color 150ms ease, color 150ms ease;
+  }
+
+  h1, h2, h3, h4 {
+    font-family: var(--font-display);
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Thermal 80mm Receipt & Report PDF Print Isolation */
+@media print {
+  @page {
+    margin: 10mm;
+  }
+
+  body * {
+    visibility: hidden !important;
+  }
+
+  #thermal-print-area,
+  #thermal-print-area *,
+  #report-print-area,
+  #report-print-area * {
+    visibility: visible !important;
+  }
+
+  #thermal-print-area {
+    position: fixed !important;
+    left: 0 !important;
+    top: 0 !important;
+    width: 72mm !important;
+    margin: 0 !important;
+    padding: 4mm !important;
+    background: #ffffff !important;
+    color: #000000 !important;
+    box-shadow: none !important;
+    border: none !important;
+  }
+
+  #report-print-area {
+    position: absolute !important;
+    left: 0 !important;
+    top: 0 !important;
+    width: 100% !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    background: #ffffff !important;
+    color: #0f172a !important;
+  }
+
+  .no-print {
+    display: none !important;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
