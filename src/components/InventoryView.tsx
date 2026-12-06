@@ -16,6 +16,7 @@ import type {
   UserRole,
 } from '../types';
 import { api } from '../lib/api';
+import { formatFirebaseUiError } from '../lib/firestoreErrors';
 import { cn, formatDateTime, formatKg } from '../lib/utils';
 import { Button } from './ui/Button';
 import { DataTable, type DataTableColumn } from './ui/DataTable';
@@ -33,6 +34,7 @@ interface InventoryViewProps {
 export function InventoryView({
   tanks,
   ledger,
+  settings,
   userRole,
   onRefresh,
 }: InventoryViewProps) {
@@ -62,12 +64,12 @@ export function InventoryView({
   const filteredLedger =
     filterType === 'ALL' ? ledger : ledger.filter((entry) => entry.movementType === filterType);
 
-  async function handleActivateTank(tankId: number) {
+  async function handleActivateTank(tankId: string) {
     try {
-      await api.activateTank(tankId);
+      await api.activateTank(settings.companyId, tankId);
       await onRefresh();
     } catch {
-      // Handled by parent state or inline
+      // Handled by real-time listener / parent state
     }
   }
 
@@ -92,7 +94,7 @@ export function InventoryView({
     setSubmitting(true);
     setModalError(null);
     try {
-      await api.adjustTankStock(stockModalTank.id, {
+      await api.adjustTankStock(settings.companyId, stockModalTank.id, {
         movementType: movementMode,
         quantityDeltaKg: qty,
         referenceCode: refCode.trim() || undefined,
@@ -101,7 +103,7 @@ export function InventoryView({
       setStockModalTank(null);
       await onRefresh();
     } catch (err) {
-      setModalError(err instanceof Error ? err.message : 'Stock update failed');
+      setModalError(formatFirebaseUiError(err));
     } finally {
       setSubmitting(false);
     }
@@ -112,7 +114,7 @@ export function InventoryView({
     setSubmitting(true);
     setModalError(null);
     try {
-      await api.createTank({
+      await api.createTank(settings.companyId, {
         name: tankName,
         capacityKg: Number(tankCap),
         currentStockKg: Number(tankStock),
@@ -124,7 +126,7 @@ export function InventoryView({
       setTankStock('0');
       await onRefresh();
     } catch (err) {
-      setModalError(err instanceof Error ? err.message : 'Unable to add tank');
+      setModalError(formatFirebaseUiError(err));
     } finally {
       setSubmitting(false);
     }

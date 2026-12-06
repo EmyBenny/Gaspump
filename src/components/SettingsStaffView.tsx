@@ -1,7 +1,8 @@
 import { useState, type FormEvent } from 'react';
-import { KeyRound, Plus, Save, UserCheck, UserX } from 'lucide-react';
-import type { PlantSettings, User, UserRole } from '../types';
+import { MailPlus, Plus, Save, Trash2, UserCheck, UserX } from 'lucide-react';
+import type { PlantSettings, StaffInvite, User, UserRole } from '../types';
 import { api } from '../lib/api';
+import { formatFirebaseUiError } from '../lib/firestoreErrors';
 import { cn, formatDateTime } from '../lib/utils';
 import { Button } from './ui/Button';
 import { Input, Select } from './ui/Input';
@@ -10,7 +11,8 @@ import { Modal } from './ui/Modal';
 interface SettingsStaffViewProps {
   settings: PlantSettings;
   users: User[];
-  currentUserId: number;
+  invites: StaffInvite[];
+  currentUserId: string;
   onSettingsUpdated: (settings: PlantSettings) => void;
   onUsersRefresh: () => Promise<void>;
 }
@@ -18,6 +20,7 @@ interface SettingsStaffViewProps {
 export function SettingsStaffView({
   settings,
   users,
+  invites,
   currentUserId,
   onSettingsUpdated,
   onUsersRefresh,
@@ -35,25 +38,20 @@ export function SettingsStaffView({
     null
   );
 
-  // Add user modal
+  // Authorize staff modal (Google email invite)
   const [showAddUser, setShowAddUser] = useState(false);
   const [newName, setNewName] = useState('');
   const [newEmail, setNewEmail] = useState('');
   const [newRole, setNewRole] = useState<UserRole>('CASHIER');
-  const [newPassword, setNewPassword] = useState('');
   const [userError, setUserError] = useState<string | null>(null);
   const [savingUser, setSavingUser] = useState(false);
-
-  // Reset password modal
-  const [resetUser, setResetUser] = useState<User | null>(null);
-  const [resetPassword, setResetPassword] = useState('');
 
   async function handleSaveSettings(e: FormEvent) {
     e.preventDefault();
     setSavingSettings(true);
     setSettingsMsg(null);
     try {
-      const updated = await api.updateSettings({
+      const updated = await api.updateSettings(settings.companyId, {
         plantName,
         plantAddress,
         plantPhone,
@@ -69,31 +67,35 @@ export function SettingsStaffView({
     } catch (err) {
       setSettingsMsg({
         type: 'error',
-        text: err instanceof Error ? err.message : 'Failed to save settings',
+        text: formatFirebaseUiError(err),
       });
     } finally {
       setSavingSettings(false);
     }
   }
 
-  async function handleCreateUser(e: FormEvent) {
+  async function handleCreateInvite(e: FormEvent) {
     e.preventDefault();
     setUserError(null);
     setSavingUser(true);
     try {
-      await api.createUser({
+      const normalized = newEmail.trim().toLowerCase();
+      if (!normalized.includes('@')) {
+        setUserError('Enter a valid Google email address.');
+        setSavingUser(false);
+        return;
+      }
+      await api.createStaffInvite(settings.companyId, settings.plantName, {
         fullName: newName,
-        email: newEmail,
+        email: normalized,
         role: newRole,
-        password: newPassword,
       });
       setShowAddUser(false);
       setNewName('');
       setNewEmail('');
-      setNewPassword('');
       await onUsersRefresh();
     } catch (err) {
-      setUserError(err instanceof Error ? err.message : 'Unable to create user');
+      setUserError(formatFirebaseUiError(err));
     } finally {
       setSavingUser(false);
     }
@@ -111,21 +113,19 @@ export function SettingsStaffView({
     await onUsersRefresh();
   }
 
-  async function handleResetPassword(e: FormEvent) {
-    e.preventDefault();
-    if (!resetUser) return;
-    setSavingUser(true);
-    setUserError(null);
-    try {
-      await api.updateUser(resetUser.id, { password: resetPassword });
-      setResetUser(null);
-      setResetPassword('');
-      await onUsersRefresh();
-    } catch (err) {
-      setUserError(err instanceof Error ? err.message : 'Password update failed');
-    } finally {
-      setSavingUser(false);
-    }
+  async function handleInviteRoleChange(invite: StaffInvite, role: UserRole) {
+    await api.updateStaffInvite(invite.id, { role });
+    await onUsersRefresh();
+  }
+
+  async function handleToggleInviteActive(invite: StaffInvite) {
+    await api.updateStaffInvite(invite.id, { isActive: !invite.isActive });
+    await onUsersRefresh();
+  }
+
+  async function handleDeleteInvite(inviteId: string) {
+    await api.deleteStaffInvite(inviteId);
+    await onUsersRefresh();
   }
 
   return (
@@ -166,6 +166,7 @@ export function SettingsStaffView({
             <Input
               value={plantName}
               onChange={(e) => setPlantName(e.target.value)}
+              maxLength={120}
               required
             />
           </div>
@@ -176,6 +177,7 @@ export function SettingsStaffView({
             <Input
               value={plantAddress}
               onChange={(e) => setPlantAddress(e.target.value)}
+              maxLength={200}
               required
             />
           </div>
@@ -186,6 +188,7 @@ export function SettingsStaffView({
             <Input
               value={plantPhone}
               onChange={(e) => setPlantPhone(e.target.value)}
+              maxLength={40}
               required
             />
           </div>
@@ -199,7 +202,7 @@ export function SettingsStaffView({
             <Input
               value={currencySymbol}
               onChange={(e) => setCurrencySymbol(e.target.value)}
-              maxLength={4}
+              maxLength={6}
               required
             />
           </div>
@@ -239,15 +242,15 @@ export function SettingsStaffView({
         </div>
       </form>
 
-      {/* Staff Accounts & Role Access */}
+      {/* Active Staff Accounts & Role Access */}
       <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
         <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-4">
           <div>
             <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-50">
-              Staff Accounts &amp; Role Permissions
+              Active Staff Accounts &amp; Role Permissions
             </h3>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-              Provision Cashier POS, Gas Attendant Tablet, and Administrator operators.
+              Operators sign in with Email &amp; Password or Google. Authorize new staff emails below to grant station access.
             </p>
           </div>
           <Button
@@ -259,7 +262,7 @@ export function SettingsStaffView({
             }}
           >
             <Plus className="w-3.5 h-3.5" />
-            <span>Add Staff Member</span>
+            <span>Authorize Staff Email</span>
           </Button>
         </div>
 
@@ -271,7 +274,7 @@ export function SettingsStaffView({
                 <th className="py-2.5 px-4 font-medium">Email</th>
                 <th className="py-2.5 px-4 font-medium">Assigned Role</th>
                 <th className="py-2.5 px-4 font-medium">Status</th>
-                <th className="py-2.5 px-4 font-medium">Created</th>
+                <th className="py-2.5 px-4 font-medium">Joined</th>
                 <th className="py-2.5 px-4 font-medium text-right">Actions</th>
               </tr>
             </thead>
@@ -323,39 +326,25 @@ export function SettingsStaffView({
                       {formatDateTime(u.createdAt)}
                     </td>
                     <td className="py-2 px-4 text-right whitespace-nowrap">
-                      <div className="inline-flex items-center gap-1.5">
+                      {!isSelf && (
                         <Button
                           variant="outline"
                           size="sm"
-                          onClick={() => {
-                            setUserError(null);
-                            setResetPassword('');
-                            setResetUser(u);
-                          }}
+                          onClick={() => handleToggleActive(u)}
                         >
-                          <KeyRound className="w-3.5 h-3.5" />
-                          <span>Password</span>
+                          {u.isActive ? (
+                            <>
+                              <UserX className="w-3.5 h-3.5" />
+                              <span>Disable</span>
+                            </>
+                          ) : (
+                            <>
+                              <UserCheck className="w-3.5 h-3.5" />
+                              <span>Enable</span>
+                            </>
+                          )}
                         </Button>
-                        {!isSelf && (
-                          <Button
-                            variant="outline"
-                            size="sm"
-                            onClick={() => handleToggleActive(u)}
-                          >
-                            {u.isActive ? (
-                              <>
-                                <UserX className="w-3.5 h-3.5" />
-                                <span>Disable</span>
-                              </>
-                            ) : (
-                              <>
-                                <UserCheck className="w-3.5 h-3.5" />
-                                <span>Enable</span>
-                              </>
-                            )}
-                          </Button>
-                        )}
-                      </div>
+                      )}
                     </td>
                   </tr>
                 );
@@ -365,14 +354,109 @@ export function SettingsStaffView({
         </div>
       </div>
 
-      {/* Create Staff Modal */}
+      {/* Pre-Authorized Staff Google Invites */}
+      <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
+        <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-4">
+          <div className="flex items-center gap-2.5">
+            <MailPlus className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+            <div>
+              <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-50">
+                Authorized Staff Email Invites
+              </h3>
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                Any listed email can sign in (with Google or by registering an Email &amp; Password account) to join your station with the assigned role.
+              </p>
+            </div>
+          </div>
+        </div>
+
+        {invites.length === 0 ? (
+          <div className="p-6 text-center text-xs text-slate-500 dark:text-slate-400">
+            No pending staff invites yet. Click &ldquo;Authorize Staff Email&rdquo; above to grant Cashier or Attendant access to a team member&apos;s email.
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse text-xs">
+              <thead>
+                <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/40 text-slate-500 dark:text-slate-400">
+                  <th className="py-2.5 px-4 font-medium">Staff Name</th>
+                  <th className="py-2.5 px-4 font-medium">Email</th>
+                  <th className="py-2.5 px-4 font-medium">Assigned Role</th>
+                  <th className="py-2.5 px-4 font-medium">Invite Status</th>
+                  <th className="py-2.5 px-4 font-medium text-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                {invites.map((inv) => (
+                  <tr
+                    key={inv.id}
+                    className="h-12 hover:bg-slate-50 dark:hover:bg-slate-800/40 transition-colors"
+                  >
+                    <td className="py-2 px-4 font-medium text-slate-900 dark:text-slate-100 whitespace-nowrap">
+                      {inv.fullName}
+                    </td>
+                    <td className="py-2 px-4 font-mono text-slate-600 dark:text-slate-300 whitespace-nowrap">
+                      {inv.email}
+                    </td>
+                    <td className="py-2 px-4 whitespace-nowrap">
+                      <Select
+                        value={inv.role}
+                        onChange={(e) => handleInviteRoleChange(inv, e.target.value as UserRole)}
+                        className="h-8 w-36 text-xs"
+                        aria-label={`Invite role for ${inv.email}`}
+                      >
+                        <option value="ADMIN">Admin</option>
+                        <option value="CASHIER">Cashier</option>
+                        <option value="ATTENDANT">Attendant</option>
+                      </Select>
+                    </td>
+                    <td className="py-2 px-4 whitespace-nowrap">
+                      <span
+                        className={cn(
+                          'inline-flex items-center px-2 py-0.5 rounded-md border text-[11px] font-medium',
+                          inv.isActive
+                            ? 'bg-emerald-50 text-emerald-800 border-emerald-200 dark:bg-emerald-950/50 dark:text-emerald-300 dark:border-emerald-800/70'
+                            : 'bg-slate-100 text-slate-600 border-slate-200 dark:bg-slate-800 dark:text-slate-400 dark:border-slate-700'
+                        )}
+                      >
+                        {inv.isActive ? 'Authorized' : 'Revoked'}
+                      </span>
+                    </td>
+                    <td className="py-2 px-4 text-right whitespace-nowrap">
+                      <div className="inline-flex items-center gap-1.5">
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={() => handleToggleInviteActive(inv)}
+                        >
+                          {inv.isActive ? 'Revoke' : 'Restore'}
+                        </Button>
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={() => handleDeleteInvite(inv.id)}
+                          aria-label={`Remove invite ${inv.email}`}
+                        >
+                          <Trash2 className="w-3.5 h-3.5 text-rose-600 dark:text-rose-400" />
+                        </Button>
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+
+      {/* Authorize Staff Email Modal */}
       <Modal
         open={showAddUser}
         onClose={() => setShowAddUser(false)}
-        title="Provision New Staff Operator"
-        subtitle="Assign a Cashier, Attendant, or Admin role"
+        title="Authorize Staff Operator"
+        subtitle="Grant access for a Cashier, Attendant, or Admin (Email & Password or Google)"
       >
-        <form onSubmit={handleCreateUser} className="space-y-4">
+        <form onSubmit={handleCreateInvite} className="space-y-4">
           {userError && (
             <div className="p-3 rounded-lg border border-red-200 dark:border-red-900 bg-red-50 dark:bg-red-950/50 text-xs text-red-700 dark:text-red-300">
               {userError}
@@ -387,6 +471,7 @@ export function SettingsStaffView({
               value={newName}
               onChange={(e) => setNewName(e.target.value)}
               placeholder="e.g. Chinedu Okafor"
+              maxLength={100}
               required
             />
           </div>
@@ -394,13 +479,14 @@ export function SettingsStaffView({
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
-                Email Address
+                Staff Email Address
               </label>
               <Input
                 type="email"
                 value={newEmail}
                 onChange={(e) => setNewEmail(e.target.value)}
-                placeholder="staff@plant.com"
+                placeholder="staff@company.com"
+                maxLength={120}
                 required
               />
             </div>
@@ -419,65 +505,12 @@ export function SettingsStaffView({
             </div>
           </div>
 
-          <div>
-            <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
-              Initial Password (min 6 characters)
-            </label>
-            <Input
-              type="password"
-              minLength={6}
-              value={newPassword}
-              onChange={(e) => setNewPassword(e.target.value)}
-              placeholder="Enter temporary password"
-              required
-            />
-          </div>
-
           <div className="flex justify-end gap-2 pt-2">
             <Button variant="outline" onClick={() => setShowAddUser(false)}>
               Cancel
             </Button>
             <Button type="submit" variant="emerald" disabled={savingUser}>
-              {savingUser ? 'Creating...' : 'Create Account'}
-            </Button>
-          </div>
-        </form>
-      </Modal>
-
-      {/* Reset Password Modal */}
-      <Modal
-        open={Boolean(resetUser)}
-        onClose={() => setResetUser(null)}
-        title="Reset Staff Password"
-        subtitle={resetUser ? `${resetUser.fullName} · ${resetUser.email}` : undefined}
-      >
-        <form onSubmit={handleResetPassword} className="space-y-4">
-          {userError && (
-            <div className="p-3 rounded-lg border border-red-200 dark:border-red-900 bg-red-50 dark:bg-red-950/50 text-xs text-red-700 dark:text-red-300">
-              {userError}
-            </div>
-          )}
-
-          <div>
-            <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
-              New Password (min 6 characters)
-            </label>
-            <Input
-              type="password"
-              minLength={6}
-              value={resetPassword}
-              onChange={(e) => setResetPassword(e.target.value)}
-              placeholder="Enter new password"
-              required
-            />
-          </div>
-
-          <div className="flex justify-end gap-2 pt-2">
-            <Button variant="outline" onClick={() => setResetUser(null)}>
-              Cancel
-            </Button>
-            <Button type="submit" variant="emerald" disabled={savingUser}>
-              {savingUser ? 'Updating...' : 'Update Password'}
+              {savingUser ? 'Authorizing...' : 'Authorize Staff Access'}
             </Button>
           </div>
         </form>

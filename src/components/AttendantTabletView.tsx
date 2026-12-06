@@ -3,6 +3,7 @@ import { CheckCircle2, Flame, Printer, Search, X } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import type { PlantSettings, SaleOrder } from '../types';
 import { api } from '../lib/api';
+import { formatFirebaseUiError } from '../lib/firestoreErrors';
 import {
   cn,
   formatCurrency,
@@ -19,6 +20,7 @@ import { StatusBadge } from './ui/StatusBadge';
 interface AttendantTabletViewProps {
   orders: SaleOrder[];
   settings: PlantSettings;
+  attendantName?: string;
   wsConnected: boolean;
   onOrderUpdated: (order: SaleOrder) => void;
   onPrintConfirmation: (order: SaleOrder) => void;
@@ -40,13 +42,14 @@ function isTodayIso(iso: string | null): boolean {
 export function AttendantTabletView({
   orders,
   settings,
+  attendantName,
   wsConnected,
   onOrderUpdated,
   onPrintConfirmation,
 }: AttendantTabletViewProps) {
   const [activeTab, setActiveTab] = useState<TabletFilterTab>('PENDING');
   const [search, setSearch] = useState('');
-  const [busyId, setBusyId] = useState<number | null>(null);
+  const [busyId, setBusyId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [justCompletedOrder, setJustCompletedOrder] = useState<SaleOrder | null>(null);
 
@@ -78,11 +81,11 @@ export function AttendantTabletView({
     setError(null);
     setBusyId(order.id);
     try {
-      const completed = await api.completeOrder(order.id);
+      const completed = await api.completeOrder(settings.companyId, order.id, attendantName);
       onOrderUpdated(completed);
       setJustCompletedOrder(completed);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to complete fill ticket');
+      setError(formatFirebaseUiError(err));
     } finally {
       setBusyId(null);
     }

@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import type { PaymentMethod, PlantSettings, SaleOrder, StorageTank } from '../types';
 import { api } from '../lib/api';
+import { formatFirebaseUiError } from '../lib/firestoreErrors';
 import {
   cn,
   formatCurrency,
@@ -88,7 +89,8 @@ export function CashierPosView({
     const year = new Date().getUTCFullYear();
     const nextSeq = String(recentOrders.length + 1).padStart(4, '0');
     return {
-      id: 0,
+      id: 'preview',
+      companyId: settings.companyId,
       receiptNumber: `LPG-${year}-${nextSeq}`,
       quantityKg: validQty ? quantityKg : 0,
       unitPrice: validPrice ? unitPrice : 0,
@@ -99,9 +101,9 @@ export function CashierPosView({
       customerPhone: customerPhone.trim() || null,
       cylinderNote: null,
       status: 'PENDING_FILL',
-      tankId: activeTank?.id ?? 1,
+      tankId: activeTank?.id ?? 'tank_primary_a',
       tankName: activeTank?.name ?? 'Primary Vessel A',
-      cashierId: 0,
+      cashierId: 'current',
       cashierName,
       attendantId: null,
       attendantName: null,
@@ -110,6 +112,7 @@ export function CashierPosView({
       completedAt: null,
     };
   }, [
+    settings.companyId,
     recentOrders.length,
     validQty,
     quantityKg,
@@ -139,20 +142,21 @@ export function CashierPosView({
     setError(null);
     setSubmitting(true);
     try {
-      const created = await api.createOrder({
+      const created = await api.createOrder(settings.companyId, {
         quantityKg,
         unitPrice,
         paymentMethod,
         paymentReference: paymentReference.trim() || undefined,
         customerName: customerName.trim() || undefined,
         customerPhone: customerPhone.trim() || undefined,
+        cashierName,
       });
       setPaymentReference('');
       setCustomerName('');
       setCustomerPhone('');
       onOrderCreated(created);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Checkout failed');
+      setError(formatFirebaseUiError(err));
     } finally {
       setSubmitting(false);
     }

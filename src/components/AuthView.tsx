@@ -1,69 +1,191 @@
 import { useState, type FormEvent } from 'react';
-import { Flame, Lock, Moon, ShieldCheck, Sun } from 'lucide-react';
+import {
+  Building2,
+  CheckCircle2,
+  Flame,
+  KeyRound,
+  LogOut,
+  MailCheck,
+  Moon,
+  RefreshCw,
+  ShieldAlert,
+  ShieldCheck,
+  Sun,
+} from 'lucide-react';
 import type { PlantSettings, User } from '../types';
-import { api } from '../lib/api';
+import {
+  api,
+  reloadCurrentUser,
+  resendVerificationEmail,
+  sendPasswordReset,
+  signInWithEmailPassword,
+  signInWithGooglePopup,
+  signOutFirebase,
+  signUpWithEmailPassword,
+} from '../lib/api';
+import { formatFirebaseUiError } from '../lib/firestoreErrors';
+import { cn } from '../lib/utils';
 import { Button } from './ui/Button';
 import { Input } from './ui/Input';
 
 interface AuthViewProps {
-  needsInitialSetup: boolean;
-  initialPlantName: string;
+  mode: 'SIGN_IN' | 'VERIFY_EMAIL' | 'NEEDS_SETUP' | 'INACTIVE';
+  pendingEmail?: string | null;
+  suggestedName?: string | null;
+  hasLegacyUserDoc?: boolean;
   bootError?: string | null;
-  onRetryConnection?: () => void;
   isDark: boolean;
   onToggleTheme: () => void;
-  onAuthenticated: (payload: { token: string; user: User; settings: PlantSettings }) => void;
+  onSetupCompleted: (result: { user: User; settings: PlantSettings }) => void;
+  onRecheckSession: () => Promise<void>;
 }
 
 export function AuthView({
-  needsInitialSetup,
-  initialPlantName,
+  mode,
+  pendingEmail,
+  suggestedName,
+  hasLegacyUserDoc = false,
   bootError,
-  onRetryConnection,
   isDark,
   onToggleTheme,
-  onAuthenticated,
+  onSetupCompleted,
+  onRecheckSession,
 }: AuthViewProps) {
-  // Login state
+  const [authTab, setAuthTab] = useState<'LOGIN' | 'REGISTER'>('LOGIN');
+  const [forgotMode, setForgotMode] = useState(false);
+
+  // Email/password credentials
+  const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
 
-  // Setup state
-  const [plantName, setPlantName] = useState(initialPlantName || 'CalorGrid LPG Plant');
+  // Company commissioning form
+  const [ownerFullName, setOwnerFullName] = useState(suggestedName || '');
+  const [plantName, setPlantName] = useState('');
+  const [plantAddress, setPlantAddress] = useState('');
+  const [plantPhone, setPlantPhone] = useState('');
   const [currencySymbol, setCurrencySymbol] = useState('₦');
   const [defaultPricePerKg, setDefaultPricePerKg] = useState('1250');
-  const [adminName, setAdminName] = useState('');
-  const [adminEmail, setAdminEmail] = useState('');
-  const [adminPassword, setAdminPassword] = useState('');
 
-  const [createStaffNow, setCreateStaffNow] = useState(false);
+  const [inviteStaffNow, setInviteStaffNow] = useState(false);
   const [cashierName, setCashierName] = useState('');
   const [cashierEmail, setCashierEmail] = useState('');
-  const [cashierPassword, setCashierPassword] = useState('');
   const [attendantName, setAttendantName] = useState('');
   const [attendantEmail, setAttendantEmail] = useState('');
-  const [attendantPassword, setAttendantPassword] = useState('');
 
+  const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
-  async function handleLogin(e: FormEvent) {
-    e.preventDefault();
+  async function handleGoogleLogin() {
     setError(null);
+    setNotice(null);
     setSubmitting(true);
     try {
-      const res = await api.login(email, password);
-      onAuthenticated(res);
+      await signInWithGooglePopup();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to sign in');
+      setError(formatFirebaseUiError(err));
     } finally {
       setSubmitting(false);
     }
   }
 
+  async function handleEmailAuth(e: FormEvent) {
+    e.preventDefault();
+    setError(null);
+    setNotice(null);
+
+    if (forgotMode) {
+      if (!email.trim()) {
+        setError('Enter your email address to receive a password reset link.');
+        return;
+      }
+      setSubmitting(true);
+      try {
+        await sendPasswordReset(email);
+        setNotice(`Password reset email sent to ${email.trim().toLowerCase()}. Check your inbox.`);
+        setForgotMode(false);
+      } catch (err) {
+        setError(formatFirebaseUiError(err));
+      } finally {
+        setSubmitting(false);
+      }
+      return;
+    }
+
+    if (!email.trim() || !password) {
+      setError('Enter your email and password.');
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      if (authTab === 'REGISTER') {
+        if (password.length < 6) {
+          setError('Password must be at least 6 characters.');
+          setSubmitting(false);
+          return;
+        }
+        await signUpWithEmailPassword(fullName, email, password);
+      } else {
+        await signInWithEmailPassword(email, password);
+      }
+    } catch (err) {
+      setError(formatFirebaseUiError(err));
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  async function handleVerifyCheck() {
+    setError(null);
+    setNotice(null);
+    setSubmitting(true);
+    try {
+      const refreshed = await reloadCurrentUser();
+      if (!refreshed?.emailVerified) {
+        setError(
+          'Your email is not marked verified yet. Click the verification link in your inbox, then try again.'
+        );
+      } else {
+        await onRecheckSession();
+      }
+    } catch (err) {
+      setError(formatFirebaseUiError(err));
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  async function handleResendVerification() {
+    setError(null);
+    setNotice(null);
+    setSubmitting(true);
+    try {
+      await resendVerificationEmail();
+      setNotice(`Verification link re-sent to ${pendingEmail ?? 'your email'}.`);
+    } catch (err) {
+      setError(formatFirebaseUiError(err));
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  async function handleSwitchAccount() {
+    setError(null);
+    setNotice(null);
+    await signOutFirebase();
+  }
+
   async function handleSetup(e: FormEvent) {
     e.preventDefault();
     setError(null);
+    setNotice(null);
+
+    if (!plantName.trim()) {
+      setError('Enter your gas pump company or station name.');
+      return;
+    }
     const price = Number(defaultPricePerKg);
     if (!Number.isFinite(price) || price <= 0) {
       setError('Enter a valid positive default price per kg.');
@@ -72,29 +194,33 @@ export function AuthView({
 
     setSubmitting(true);
     try {
-      const res = await api.setupInitialPlant({
-        adminName,
-        adminEmail,
-        adminPassword,
-        plantName,
-        currencySymbol,
+      const result = await api.setupCompanyPlant({
+        ownerFullName: ownerFullName.trim() || suggestedName || 'Administrator',
+        plantName: plantName.trim(),
+        plantAddress: plantAddress.trim() || 'Industrial Gas Corridor',
+        plantPhone: plantPhone.trim() || '+234 800 000 0000',
+        currencySymbol: currencySymbol.trim() || '₦',
         defaultPricePerKg: price,
-        cashierAccount:
-          createStaffNow && cashierEmail.trim()
-            ? { fullName: cashierName, email: cashierEmail, password: cashierPassword }
+        lowStockThresholdKg: 1500,
+        hasLegacyUserDoc,
+        cashierInvite:
+          inviteStaffNow && cashierEmail.trim()
+            ? { fullName: cashierName || 'Cashier Operator', email: cashierEmail }
             : null,
-        attendantAccount:
-          createStaffNow && attendantEmail.trim()
-            ? { fullName: attendantName, email: attendantEmail, password: attendantPassword }
+        attendantInvite:
+          inviteStaffNow && attendantEmail.trim()
+            ? { fullName: attendantName || 'Gas Attendant', email: attendantEmail }
             : null,
       });
-      onAuthenticated(res);
+      onSetupCompleted(result);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Setup failed');
+      setError(formatFirebaseUiError(err));
     } finally {
       setSubmitting(false);
     }
   }
+
+  const displayError = error || bootError;
 
   return (
     <div className="min-h-screen flex flex-col bg-slate-50 dark:bg-[#090E1A] text-slate-900 dark:text-slate-100">
@@ -120,50 +246,57 @@ export function AuthView({
 
       <main className="flex-1 flex items-center justify-center p-6">
         <div className="w-full max-w-xl rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 sm:p-8 shadow-xs">
-          {bootError && (
-            <div className="mb-5 p-3.5 rounded-lg border border-amber-200 dark:border-amber-900 bg-amber-50 dark:bg-amber-950/40 text-xs text-amber-900 dark:text-amber-200 flex items-center justify-between gap-3">
-              <span>{bootError}</span>
-              {onRetryConnection && (
-                <button
-                  type="button"
-                  onClick={onRetryConnection}
-                  className="px-2.5 py-1 rounded border border-amber-300 dark:border-amber-700 font-semibold hover:bg-amber-100 dark:hover:bg-amber-900/50 cursor-pointer shrink-0"
-                >
-                  Retry
-                </button>
-              )}
+          {displayError && (
+            <div className="mb-5 p-3.5 rounded-lg border border-rose-200 dark:border-rose-900 bg-rose-50 dark:bg-rose-950/40 text-xs text-rose-900 dark:text-rose-200 leading-relaxed break-words">
+              {displayError}
             </div>
           )}
-          {needsInitialSetup ? (
-            <form onSubmit={handleSetup} className="space-y-6">
+
+          {notice && (
+            <div className="mb-5 p-3.5 rounded-lg border border-emerald-200 dark:border-emerald-900 bg-emerald-50 dark:bg-emerald-950/40 text-xs text-emerald-900 dark:text-emerald-200 leading-relaxed break-words flex items-start gap-2">
+              <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
+              <span>{notice}</span>
+            </div>
+          )}
+
+          {mode === 'NEEDS_SETUP' && (
+            <form onSubmit={handleSetup} className="space-y-5">
               <div>
                 <div className="flex items-center gap-2 text-xs font-medium text-emerald-700 dark:text-emerald-400">
-                  <ShieldCheck className="w-4 h-4" />
-                  <span>First-Time Plant Commissioning</span>
+                  <Building2 className="w-4 h-4" />
+                  <span>New Gas Company Registration</span>
                 </div>
                 <h1 className="text-2xl font-bold tracking-tight mt-1.5 text-slate-900 dark:text-slate-50">
-                  Initialize your LPG plant workspace
+                  Set up your LPG gas plant workspace
                 </h1>
                 <p className="text-sm text-slate-600 dark:text-slate-400 mt-1">
-                  Create the plant administrator account and configure your dispensing rate.
+                  Signed in as <span className="font-mono font-medium">{pendingEmail}</span>. Your company data, tanks, receipts, and staff roster will be isolated to your station.
                 </p>
               </div>
 
-              {error && (
-                <div className="p-3 rounded-lg border border-red-200 dark:border-red-900 bg-red-50 dark:bg-red-950/50 text-xs text-red-700 dark:text-red-300">
-                  {error}
-                </div>
-              )}
+              <div>
+                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+                  Your Full Name (Administrator)
+                </label>
+                <Input
+                  value={ownerFullName}
+                  onChange={(e) => setOwnerFullName(e.target.value)}
+                  placeholder="e.g. Adebayo Ogunleye"
+                  maxLength={100}
+                  required
+                />
+              </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                 <div className="sm:col-span-2">
                   <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
-                    Plant / Station Name
+                    Gas Company / Station Name
                   </label>
                   <Input
                     value={plantName}
                     onChange={(e) => setPlantName(e.target.value)}
-                    placeholder="CalorGrid LPG — North Depot"
+                    placeholder="e.g. Apex Energy LPG — Ikeja"
+                    maxLength={120}
                     required
                   />
                 </div>
@@ -174,8 +307,7 @@ export function AuthView({
                   <Input
                     value={currencySymbol}
                     onChange={(e) => setCurrencySymbol(e.target.value)}
-                    placeholder="$"
-                    maxLength={4}
+                    maxLength={6}
                     required
                   />
                 </div>
@@ -184,197 +316,374 @@ export function AuthView({
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
                   <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
-                    Default LPG Price (per kg)
+                    Station Address
                   </label>
                   <Input
-                    type="number"
-                    step="0.01"
-                    min="0.01"
-                    value={defaultPricePerKg}
-                    onChange={(e) => setDefaultPricePerKg(e.target.value)}
+                    value={plantAddress}
+                    onChange={(e) => setPlantAddress(e.target.value)}
+                    placeholder="Plot 14 Industrial Gas Corridor, Lagos"
+                    maxLength={200}
                     required
                   />
                 </div>
                 <div>
                   <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
-                    Administrator Full Name
+                    Station Phone
                   </label>
                   <Input
-                    value={adminName}
-                    onChange={(e) => setAdminName(e.target.value)}
-                    placeholder="e.g. Samuel Adeyemi"
+                    value={plantPhone}
+                    onChange={(e) => setPlantPhone(e.target.value)}
+                    placeholder="+234 800 225 6740"
+                    maxLength={40}
                     required
                   />
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div>
-                  <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
-                    Administrator Email
-                  </label>
-                  <Input
-                    type="email"
-                    value={adminEmail}
-                    onChange={(e) => setAdminEmail(e.target.value)}
-                    placeholder="admin@plant.com"
-                    required
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
-                    Administrator Password
-                  </label>
-                  <Input
-                    type="password"
-                    minLength={6}
-                    value={adminPassword}
-                    onChange={(e) => setAdminPassword(e.target.value)}
-                    placeholder="Min 6 characters"
-                    required
-                  />
-                </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+                  Default LPG Price (per kg)
+                </label>
+                <Input
+                  type="number"
+                  step="0.01"
+                  min="0.01"
+                  value={defaultPricePerKg}
+                  onChange={(e) => setDefaultPricePerKg(e.target.value)}
+                  required
+                />
               </div>
 
               <div className="border-t border-slate-200 dark:border-slate-800 pt-4">
                 <label className="flex items-center gap-2.5 text-sm font-medium text-slate-800 dark:text-slate-200 cursor-pointer">
                   <input
                     type="checkbox"
-                    checked={createStaffNow}
-                    onChange={(e) => setCreateStaffNow(e.target.checked)}
+                    checked={inviteStaffNow}
+                    onChange={(e) => setInviteStaffNow(e.target.checked)}
                     className="w-4 h-4 rounded border-slate-300 accent-emerald-600"
                   />
-                  <span>Also create Cashier &amp; Gas Attendant accounts during setup</span>
+                  <span>Invite Cashier &amp; Gas Attendant emails now (optional)</span>
                 </label>
 
-                {createStaffNow && (
-                  <div className="mt-4 space-y-4 pt-3 border-t border-slate-100 dark:border-slate-800/80">
-                    <div className="text-xs font-semibold text-slate-700 dark:text-slate-300">
-                      Cashier Station Account
-                    </div>
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                {inviteStaffNow && (
+                  <div className="mt-4 space-y-3 pt-3 border-t border-slate-100 dark:border-slate-800/80">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                       <Input
                         value={cashierName}
                         onChange={(e) => setCashierName(e.target.value)}
-                        placeholder="Cashier Name"
-                        required={createStaffNow}
+                        placeholder="Cashier Full Name"
                       />
                       <Input
                         type="email"
                         value={cashierEmail}
                         onChange={(e) => setCashierEmail(e.target.value)}
-                        placeholder="cashier@plant.com"
-                        required={createStaffNow}
-                      />
-                      <Input
-                        type="password"
-                        minLength={6}
-                        value={cashierPassword}
-                        onChange={(e) => setCashierPassword(e.target.value)}
-                        placeholder="Password (6+)"
-                        required={createStaffNow}
+                        placeholder="cashier@company.com"
                       />
                     </div>
-
-                    <div className="text-xs font-semibold text-slate-700 dark:text-slate-300">
-                      Gas Attendant Tablet Account
-                    </div>
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                       <Input
                         value={attendantName}
                         onChange={(e) => setAttendantName(e.target.value)}
-                        placeholder="Attendant Name"
-                        required={createStaffNow}
+                        placeholder="Attendant Full Name"
                       />
                       <Input
                         type="email"
                         value={attendantEmail}
                         onChange={(e) => setAttendantEmail(e.target.value)}
-                        placeholder="attendant@plant.com"
-                        required={createStaffNow}
-                      />
-                      <Input
-                        type="password"
-                        minLength={6}
-                        value={attendantPassword}
-                        onChange={(e) => setAttendantPassword(e.target.value)}
-                        placeholder="Password (6+)"
-                        required={createStaffNow}
+                        placeholder="attendant@company.com"
                       />
                     </div>
                   </div>
                 )}
               </div>
 
+              <div className="flex flex-col sm:flex-row gap-2.5">
+                <Button
+                  type="submit"
+                  variant="emerald"
+                  size="lg"
+                  disabled={submitting}
+                  className="flex-1"
+                >
+                  {submitting ? 'Creating Company Workspace...' : 'Launch Company Workspace'}
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="lg"
+                  onClick={handleSwitchAccount}
+                >
+                  <LogOut className="w-4 h-4" />
+                  <span>Sign Out</span>
+                </Button>
+              </div>
+            </form>
+          )}
+
+          {mode === 'VERIFY_EMAIL' && (
+            <div className="space-y-5">
+              <div className="w-11 h-11 rounded-xl bg-emerald-100 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 flex items-center justify-center">
+                <MailCheck className="w-5 h-5" />
+              </div>
+              <div>
+                <h1 className="text-xl font-bold tracking-tight text-slate-900 dark:text-slate-50">
+                  Verify your email address
+                </h1>
+                <p className="text-sm text-slate-600 dark:text-slate-400 mt-1.5 leading-relaxed">
+                  We sent a verification link to{' '}
+                  <span className="font-mono font-medium text-slate-900 dark:text-slate-100">
+                    {pendingEmail}
+                  </span>
+                  . Click the link in your inbox (check spam if needed), then click below to continue into your plant workspace.
+                </p>
+              </div>
+              <div className="flex flex-col sm:flex-row gap-2.5">
+                <Button
+                  type="button"
+                  variant="emerald"
+                  size="lg"
+                  disabled={submitting}
+                  onClick={handleVerifyCheck}
+                  className="flex-1"
+                >
+                  <RefreshCw className={cn('w-4 h-4', submitting && 'animate-spin')} />
+                  <span>{submitting ? 'Checking...' : "I've Verified — Continue"}</span>
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="lg"
+                  disabled={submitting}
+                  onClick={handleResendVerification}
+                >
+                  <span>Resend Email</span>
+                </Button>
+              </div>
               <Button
-                type="submit"
-                variant="emerald"
-                size="lg"
-                disabled={submitting}
+                type="button"
+                variant="outline"
+                size="md"
+                onClick={handleSwitchAccount}
                 className="w-full"
               >
-                {submitting ? 'Commissioning Plant...' : 'Complete Plant Setup & Sign In'}
+                <LogOut className="w-4 h-4" />
+                <span>Sign Out / Use Different Email</span>
               </Button>
-            </form>
-          ) : (
-            <form onSubmit={handleLogin} className="space-y-5">
+            </div>
+          )}
+
+          {mode === 'INACTIVE' && (
+            <div className="space-y-5">
+              <div className="w-11 h-11 rounded-xl bg-amber-100 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300 flex items-center justify-center">
+                <ShieldAlert className="w-5 h-5" />
+              </div>
               <div>
-                <div className="flex items-center gap-2 text-xs font-medium text-slate-500 dark:text-slate-400">
-                  <Lock className="w-3.5 h-3.5" />
-                  <span>{initialPlantName}</span>
+                <h1 className="text-xl font-bold tracking-tight text-slate-900 dark:text-slate-50">
+                  Staff account deactivated
+                </h1>
+                <p className="text-sm text-slate-600 dark:text-slate-400 mt-1.5 leading-relaxed">
+                  Your operator account (<span className="font-mono">{pendingEmail}</span>) is currently disabled. Contact your Company Administrator to restore access.
+                </p>
+              </div>
+              <Button
+                type="button"
+                variant="primary"
+                size="lg"
+                onClick={handleSwitchAccount}
+                className="w-full"
+              >
+                <LogOut className="w-4 h-4" />
+                <span>Switch Account</span>
+              </Button>
+            </div>
+          )}
+
+          {mode === 'SIGN_IN' && (
+            <div className="space-y-5">
+              <div>
+                <div className="flex items-center gap-2 text-xs font-medium text-emerald-700 dark:text-emerald-400">
+                  <ShieldCheck className="w-4 h-4" />
+                  <span>Multi-Company LPG Operations Platform</span>
                 </div>
                 <h1 className="text-2xl font-bold tracking-tight mt-1.5 text-slate-900 dark:text-slate-50">
-                  Operator Sign In
+                  {forgotMode
+                    ? 'Reset your password'
+                    : authTab === 'REGISTER'
+                    ? 'Create your company or staff account'
+                    : 'Sign in to CalorGrid LPG'}
                 </h1>
-                <p className="text-sm text-slate-600 dark:text-slate-400 mt-1">
-                  Enter your staff credentials to access your assigned station.
+                <p className="text-sm text-slate-600 dark:text-slate-400 mt-1 leading-relaxed">
+                  {forgotMode
+                    ? 'Enter your operator email address and we will send a password reset link.'
+                    : authTab === 'REGISTER'
+                    ? 'Register a new gas pump company workspace, or sign up with an email pre-authorized by your company admin.'
+                    : 'Sign in with your company email and password or Google account.'}
                 </p>
               </div>
 
-              {error && (
-                <div className="p-3 rounded-lg border border-red-200 dark:border-red-900 bg-red-50 dark:bg-red-950/50 text-xs text-red-700 dark:text-red-300">
-                  {error}
+              {!forgotMode && (
+                <div className="grid grid-cols-2 p-1 rounded-lg bg-slate-100 dark:bg-slate-800/80 text-xs font-semibold">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAuthTab('LOGIN');
+                      setError(null);
+                      setNotice(null);
+                    }}
+                    className={cn(
+                      'h-9 rounded-md transition-colors cursor-pointer',
+                      authTab === 'LOGIN'
+                        ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-50 shadow-xs'
+                        : 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
+                    )}
+                  >
+                    Sign In
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAuthTab('REGISTER');
+                      setError(null);
+                      setNotice(null);
+                    }}
+                    className={cn(
+                      'h-9 rounded-md transition-colors cursor-pointer',
+                      authTab === 'REGISTER'
+                        ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-50 shadow-xs'
+                        : 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
+                    )}
+                  >
+                    Create Account
+                  </button>
                 </div>
               )}
 
-              <div>
-                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
-                  Staff Email
-                </label>
-                <Input
-                  type="email"
-                  autoComplete="email"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  placeholder="operator@plant.com"
-                  required
-                />
-              </div>
+              <form onSubmit={handleEmailAuth} className="space-y-4">
+                {!forgotMode && authTab === 'REGISTER' && (
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+                      Full Name
+                    </label>
+                    <Input
+                      value={fullName}
+                      onChange={(e) => setFullName(e.target.value)}
+                      placeholder="e.g. Chinedu Okafor"
+                      maxLength={100}
+                      required
+                    />
+                  </div>
+                )}
 
-              <div>
-                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
-                  Password
-                </label>
-                <Input
-                  type="password"
-                  autoComplete="current-password"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  placeholder="Enter password"
-                  required
-                />
-              </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+                    Email Address
+                  </label>
+                  <Input
+                    type="email"
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    placeholder="operator@company.com"
+                    autoComplete="email"
+                    required
+                  />
+                </div>
 
-              <Button
-                type="submit"
-                variant="emerald"
-                size="lg"
-                disabled={submitting}
-                className="w-full"
-              >
-                {submitting ? 'Verifying Credentials...' : 'Sign In to Plant Terminal'}
-              </Button>
-            </form>
+                {!forgotMode && (
+                  <div>
+                    <div className="flex items-center justify-between mb-1.5">
+                      <label className="block text-xs font-medium text-slate-700 dark:text-slate-300">
+                        Password
+                      </label>
+                      {authTab === 'LOGIN' && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setForgotMode(true);
+                            setError(null);
+                            setNotice(null);
+                          }}
+                          className="text-xs font-medium text-emerald-700 dark:text-emerald-400 hover:underline cursor-pointer"
+                        >
+                          Forgot password?
+                        </button>
+                      )}
+                    </div>
+                    <Input
+                      type="password"
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      placeholder={authTab === 'REGISTER' ? 'At least 6 characters' : 'Enter password'}
+                      autoComplete={authTab === 'REGISTER' ? 'new-password' : 'current-password'}
+                      minLength={6}
+                      required
+                    />
+                  </div>
+                )}
+
+                <Button
+                  type="submit"
+                  variant="emerald"
+                  size="lg"
+                  disabled={submitting}
+                  className="w-full h-11 text-sm font-semibold"
+                >
+                  <KeyRound className="w-4 h-4" />
+                  <span>
+                    {submitting
+                      ? 'Please wait...'
+                      : forgotMode
+                      ? 'Send Password Reset Link'
+                      : authTab === 'REGISTER'
+                      ? 'Create Account with Email'
+                      : 'Sign In with Email'}
+                  </span>
+                </Button>
+
+                {forgotMode && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="md"
+                    onClick={() => {
+                      setForgotMode(false);
+                      setError(null);
+                    }}
+                    className="w-full"
+                  >
+                    Back to Sign In
+                  </Button>
+                )}
+              </form>
+
+              {!forgotMode && (
+                <>
+                  <div className="relative flex items-center py-1">
+                    <div className="flex-grow border-t border-slate-200 dark:border-slate-800" />
+                    <span className="shrink mx-3 text-xs text-slate-400 dark:text-slate-500">
+                      or continue with
+                    </span>
+                    <div className="flex-grow border-t border-slate-200 dark:border-slate-800" />
+                  </div>
+
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="lg"
+                    disabled={submitting}
+                    onClick={handleGoogleLogin}
+                    className="w-full h-11 text-sm font-semibold"
+                  >
+                    <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+                      <path
+                        fill="currentColor"
+                        d="M21.35 11.1h-9.17v2.73h6.51c-.33 3.81-3.5 5.44-6.5 5.44C8.36 19.27 5 16.25 5 12c0-4.1 3.2-7.27 7.2-7.27 3.09 0 4.9 1.97 4.9 1.97L19 4.72S16.56 2 12.1 2C6.42 2 2.03 6.8 2.03 12c0 5.05 4.13 10 10.22 10 5.35 0 9.25-3.67 9.25-9.09 0-1.15-.15-1.81-.15-1.81Z"
+                      />
+                    </svg>
+                    <span>{submitting ? 'Connecting...' : 'Continue with Google'}</span>
+                  </Button>
+                </>
+              )}
+            </div>
           )}
         </div>
       </main>

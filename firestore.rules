@@ -1,0 +1,570 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Minimal connection check doc for startup connectivity probe
+    match /test/connection {
+      allow get: if true;
+    }
+
+    // --- Reusable Global Primitives ---
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isSignedIn() {
+      return request.auth != null &&
+        request.auth.token.email_verified == true &&
+        request.auth.token.email is string;
+    }
+
+    function normalizedAuthEmail() {
+      return request.auth.token.email.lower();
+    }
+
+    function userDoc(uid) {
+      return get(/databases/$(database)/documents/users/$(uid));
+    }
+
+    function hasUserDoc() {
+      return exists(/databases/$(database)/documents/users/$(request.auth.uid));
+    }
+
+    function hasCompanyProfile() {
+      return hasUserDoc() &&
+        ('companyId' in userDoc(request.auth.uid).data) &&
+        isValidId(userDoc(request.auth.uid).data.companyId);
+    }
+
+    function belongsToCompany(companyId) {
+      return isSignedIn() &&
+        hasCompanyProfile() &&
+        userDoc(request.auth.uid).data.isActive == true &&
+        userDoc(request.auth.uid).data.companyId == companyId;
+    }
+
+    function isCompanyAdmin(companyId) {
+      return belongsToCompany(companyId) &&
+        userDoc(request.auth.uid).data.role == 'ADMIN';
+    }
+
+    function isCompanyCashierOrAdmin(companyId) {
+      return belongsToCompany(companyId) &&
+        (
+          userDoc(request.auth.uid).data.role == 'ADMIN' ||
+          userDoc(request.auth.uid).data.role == 'CASHIER'
+        );
+    }
+
+    function isCompanyAttendantOrAdmin(companyId) {
+      return belongsToCompany(companyId) &&
+        (
+          userDoc(request.auth.uid).data.role == 'ADMIN' ||
+          userDoc(request.auth.uid).data.role == 'ATTENDANT'
+        );
+    }
+
+    function isValidRole(role) {
+      return role in ['ADMIN', 'CASHIER', 'ATTENDANT'];
+    }
+
+    // --- Validation Blueprints ---
+    function isValidCompany(data) {
+      return data.keys().hasAll([
+          'companyId',
+          'ownerUid',
+          'plantName',
+          'plantAddress',
+          'plantPhone',
+          'currencySymbol',
+          'defaultPricePerKg',
+          'lowStockThresholdKg',
+          'initialized',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'companyId',
+          'ownerUid',
+          'plantName',
+          'plantAddress',
+          'plantPhone',
+          'currencySymbol',
+          'defaultPricePerKg',
+          'lowStockThresholdKg',
+          'initialized',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        isValidId(data.companyId) &&
+        isValidId(data.ownerUid) &&
+        data.plantName is string && data.plantName.size() >= 1 && data.plantName.size() <= 120 &&
+        data.plantAddress is string && data.plantAddress.size() >= 1 && data.plantAddress.size() <= 200 &&
+        data.plantPhone is string && data.plantPhone.size() >= 1 && data.plantPhone.size() <= 40 &&
+        data.currencySymbol is string && data.currencySymbol.size() >= 1 && data.currencySymbol.size() <= 6 &&
+        data.defaultPricePerKg is number && data.defaultPricePerKg > 0 &&
+        data.lowStockThresholdKg is number && data.lowStockThresholdKg >= 0 &&
+        data.initialized is bool &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidUserProfile(data) {
+      return data.keys().hasAll([
+          'uid',
+          'companyId',
+          'fullName',
+          'email',
+          'role',
+          'isActive',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'uid',
+          'companyId',
+          'fullName',
+          'email',
+          'role',
+          'isActive',
+          'inviteId',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        isValidId(data.uid) &&
+        isValidId(data.companyId) &&
+        data.fullName is string && data.fullName.size() >= 1 && data.fullName.size() <= 100 &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 120 &&
+        isValidRole(data.role) &&
+        data.isActive is bool &&
+        (!('inviteId' in data) || isValidId(data.inviteId)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidStaffInvite(data) {
+      return data.keys().hasAll([
+          'companyId',
+          'companyName',
+          'fullName',
+          'email',
+          'role',
+          'isActive',
+          'createdBy',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'companyId',
+          'companyName',
+          'fullName',
+          'email',
+          'role',
+          'isActive',
+          'createdBy',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        isValidId(data.companyId) &&
+        data.companyName is string && data.companyName.size() >= 1 && data.companyName.size() <= 120 &&
+        data.fullName is string && data.fullName.size() >= 1 && data.fullName.size() <= 100 &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 120 &&
+        isValidRole(data.role) &&
+        data.isActive is bool &&
+        isValidId(data.createdBy) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidTank(data) {
+      return data.keys().hasAll([
+          'companyId',
+          'name',
+          'capacityKg',
+          'currentStockKg',
+          'lowStockThresholdKg',
+          'isActiveDispensing',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'companyId',
+          'name',
+          'capacityKg',
+          'currentStockKg',
+          'lowStockThresholdKg',
+          'isActiveDispensing',
+          'updatedAt'
+        ]) &&
+        isValidId(data.companyId) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 100 &&
+        data.capacityKg is number && data.capacityKg > 0 &&
+        data.currentStockKg is number && data.currentStockKg >= 0 && data.currentStockKg <= data.capacityKg &&
+        data.lowStockThresholdKg is number && data.lowStockThresholdKg >= 0 &&
+        data.isActiveDispensing is bool &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidSaleOrder(data) {
+      return data.keys().hasAll([
+          'companyId',
+          'receiptNumber',
+          'quantityKg',
+          'unitPrice',
+          'totalAmount',
+          'paymentMethod',
+          'paymentReference',
+          'customerName',
+          'customerPhone',
+          'cylinderNote',
+          'status',
+          'tankId',
+          'tankName',
+          'cashierId',
+          'cashierName',
+          'attendantId',
+          'attendantName',
+          'createdAt',
+          'acceptedAt',
+          'completedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'companyId',
+          'receiptNumber',
+          'quantityKg',
+          'unitPrice',
+          'totalAmount',
+          'paymentMethod',
+          'paymentReference',
+          'customerName',
+          'customerPhone',
+          'cylinderNote',
+          'status',
+          'tankId',
+          'tankName',
+          'cashierId',
+          'cashierName',
+          'attendantId',
+          'attendantName',
+          'createdAt',
+          'acceptedAt',
+          'completedAt'
+        ]) &&
+        isValidId(data.companyId) &&
+        data.receiptNumber is string && data.receiptNumber.size() >= 4 && data.receiptNumber.size() <= 40 &&
+        data.quantityKg is number && data.quantityKg >= 1 && data.quantityKg <= 100 &&
+        data.unitPrice is number && data.unitPrice > 0 &&
+        data.totalAmount is number && data.totalAmount > 0 &&
+        data.paymentMethod in ['CASH', 'BANK_TRANSFER', 'POS'] &&
+        (data.paymentReference == null || (data.paymentReference is string && data.paymentReference.size() <= 100)) &&
+        (data.customerName == null || (data.customerName is string && data.customerName.size() <= 100)) &&
+        (data.customerPhone == null || (data.customerPhone is string && data.customerPhone.size() <= 40)) &&
+        (data.cylinderNote == null || (data.cylinderNote is string && data.cylinderNote.size() <= 160)) &&
+        data.status in ['PENDING_FILL', 'IN_PROGRESS', 'COMPLETED', 'CANCELLED'] &&
+        isValidId(data.tankId) &&
+        data.tankName is string && data.tankName.size() >= 1 && data.tankName.size() <= 100 &&
+        isValidId(data.cashierId) &&
+        data.cashierName is string && data.cashierName.size() >= 1 && data.cashierName.size() <= 100 &&
+        (data.attendantId == null || isValidId(data.attendantId)) &&
+        (data.attendantName == null || (data.attendantName is string && data.attendantName.size() <= 100)) &&
+        data.createdAt is timestamp &&
+        (data.acceptedAt == null || data.acceptedAt is timestamp) &&
+        (data.completedAt == null || data.completedAt is timestamp);
+    }
+
+    function isValidStockLedger(data) {
+      return data.keys().hasAll([
+          'companyId',
+          'tankId',
+          'tankName',
+          'movementType',
+          'quantityDeltaKg',
+          'balanceBeforeKg',
+          'balanceAfterKg',
+          'referenceCode',
+          'notes',
+          'operatorId',
+          'operatorName',
+          'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'companyId',
+          'tankId',
+          'tankName',
+          'movementType',
+          'quantityDeltaKg',
+          'balanceBeforeKg',
+          'balanceAfterKg',
+          'referenceCode',
+          'notes',
+          'operatorId',
+          'operatorName',
+          'createdAt'
+        ]) &&
+        isValidId(data.companyId) &&
+        isValidId(data.tankId) &&
+        data.tankName is string && data.tankName.size() >= 1 && data.tankName.size() <= 100 &&
+        data.movementType in ['SALE_DEDUCTION', 'RESTOCK', 'ADJUSTMENT'] &&
+        data.quantityDeltaKg is number &&
+        data.balanceBeforeKg is number && data.balanceBeforeKg >= 0 &&
+        data.balanceAfterKg is number && data.balanceAfterKg >= 0 &&
+        (data.referenceCode == null || (data.referenceCode is string && data.referenceCode.size() <= 80)) &&
+        (data.notes == null || (data.notes is string && data.notes.size() <= 200)) &&
+        isValidId(data.operatorId) &&
+        (data.operatorName == null || (data.operatorName is string && data.operatorName.size() <= 100)) &&
+        data.createdAt is timestamp;
+    }
+
+    // --- Collection Rules ---
+
+    match /companies/{companyId} {
+      allow get: if belongsToCompany(companyId) && isValidId(companyId);
+      allow create: if isSignedIn() &&
+        isValidId(companyId) &&
+        (!hasUserDoc() || !('companyId' in userDoc(request.auth.uid).data)) &&
+        isValidCompany(incoming()) &&
+        incoming().companyId == companyId &&
+        incoming().ownerUid == request.auth.uid &&
+        incoming().initialized == true &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.companyId == companyId &&
+        getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'ADMIN' &&
+        getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.isActive == true;
+      allow update: if isCompanyAdmin(companyId) &&
+        isValidId(companyId) &&
+        isValidCompany(incoming()) &&
+        incoming().companyId == existing().companyId &&
+        incoming().ownerUid == existing().ownerUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'plantName',
+          'plantAddress',
+          'plantPhone',
+          'currencySymbol',
+          'defaultPricePerKg',
+          'lowStockThresholdKg',
+          'initialized',
+          'updatedAt'
+        ]);
+
+      match /tanks/{tankId} {
+        allow get: if belongsToCompany(companyId) && isValidId(companyId) && isValidId(tankId);
+        allow list: if belongsToCompany(companyId) && isValidId(companyId);
+        allow create: if isCompanyAdmin(companyId) &&
+          isValidId(companyId) &&
+          isValidId(tankId) &&
+          isValidTank(incoming()) &&
+          incoming().companyId == companyId &&
+          incoming().updatedAt == request.time;
+        allow update: if isSignedIn() &&
+          isValidId(companyId) &&
+          isValidId(tankId) &&
+          isValidTank(incoming()) &&
+          incoming().companyId == existing().companyId &&
+          incoming().updatedAt == request.time &&
+          (
+            (
+              isCompanyAdmin(companyId) &&
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'name',
+                'capacityKg',
+                'currentStockKg',
+                'lowStockThresholdKg',
+                'isActiveDispensing',
+                'updatedAt'
+              ])
+            ) ||
+            (
+              isCompanyCashierOrAdmin(companyId) &&
+              existing().isActiveDispensing == true &&
+              incoming().currentStockKg >= 0 &&
+              incoming().currentStockKg < existing().currentStockKg &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['currentStockKg', 'updatedAt'])
+            )
+          );
+      }
+
+      match /saleOrders/{orderId} {
+        allow get: if belongsToCompany(companyId) && isValidId(companyId) && isValidId(orderId);
+        allow list: if belongsToCompany(companyId) && isValidId(companyId);
+        allow create: if isCompanyCashierOrAdmin(companyId) &&
+          isValidId(companyId) &&
+          isValidId(orderId) &&
+          isValidSaleOrder(incoming()) &&
+          incoming().companyId == companyId &&
+          incoming().cashierId == request.auth.uid &&
+          incoming().status == 'PENDING_FILL' &&
+          incoming().attendantId == null &&
+          incoming().attendantName == null &&
+          incoming().createdAt == request.time &&
+          incoming().acceptedAt == null &&
+          incoming().completedAt == null &&
+          exists(/databases/$(database)/documents/companies/$(companyId)/tanks/$(incoming().tankId));
+        allow update: if isSignedIn() &&
+          isValidId(companyId) &&
+          isValidId(orderId) &&
+          isValidSaleOrder(incoming()) &&
+          incoming().companyId == existing().companyId &&
+          existing().status != 'COMPLETED' &&
+          existing().status != 'CANCELLED' &&
+          incoming().receiptNumber == existing().receiptNumber &&
+          incoming().quantityKg == existing().quantityKg &&
+          incoming().unitPrice == existing().unitPrice &&
+          incoming().totalAmount == existing().totalAmount &&
+          incoming().paymentMethod == existing().paymentMethod &&
+          incoming().paymentReference == existing().paymentReference &&
+          incoming().customerName == existing().customerName &&
+          incoming().customerPhone == existing().customerPhone &&
+          incoming().cylinderNote == existing().cylinderNote &&
+          incoming().tankId == existing().tankId &&
+          incoming().tankName == existing().tankName &&
+          incoming().cashierId == existing().cashierId &&
+          incoming().cashierName == existing().cashierName &&
+          incoming().createdAt == existing().createdAt &&
+          (
+            (
+              isCompanyAttendantOrAdmin(companyId) &&
+              existing().status == 'PENDING_FILL' &&
+              incoming().status == 'IN_PROGRESS' &&
+              incoming().attendantId == request.auth.uid &&
+              incoming().acceptedAt == request.time &&
+              incoming().completedAt == null &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['status', 'attendantId', 'attendantName', 'acceptedAt'])
+            ) ||
+            (
+              isCompanyAttendantOrAdmin(companyId) &&
+              (existing().status == 'PENDING_FILL' || existing().status == 'IN_PROGRESS') &&
+              incoming().status == 'COMPLETED' &&
+              (existing().attendantId == null ? incoming().attendantId == request.auth.uid : incoming().attendantId == existing().attendantId) &&
+              (existing().acceptedAt == null ? incoming().acceptedAt == request.time : incoming().acceptedAt == existing().acceptedAt) &&
+              incoming().completedAt == request.time &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['status', 'attendantId', 'attendantName', 'acceptedAt', 'completedAt'])
+            )
+          );
+      }
+
+      match /stockLedger/{entryId} {
+        allow get: if isCompanyCashierOrAdmin(companyId) && isValidId(companyId) && isValidId(entryId);
+        allow list: if isCompanyCashierOrAdmin(companyId) && isValidId(companyId);
+        allow create: if isCompanyCashierOrAdmin(companyId) &&
+          isValidId(companyId) &&
+          isValidId(entryId) &&
+          isValidStockLedger(incoming()) &&
+          incoming().companyId == companyId &&
+          incoming().operatorId == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          exists(/databases/$(database)/documents/companies/$(companyId)/tanks/$(incoming().tankId)) &&
+          (isCompanyAdmin(companyId) || incoming().movementType == 'SALE_DEDUCTION');
+        allow update, delete: if false;
+      }
+    }
+
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (
+        request.auth.uid == userId ||
+        ('companyId' in existing() && isCompanyAdmin(existing().companyId))
+      );
+      allow list: if isSignedIn() &&
+        hasCompanyProfile() &&
+        userDoc(request.auth.uid).data.isActive == true &&
+        userDoc(request.auth.uid).data.role == 'ADMIN' &&
+        resource.data.companyId == userDoc(request.auth.uid).data.companyId;
+      allow create: if isSignedIn() &&
+        isValidId(userId) &&
+        isValidUserProfile(incoming()) &&
+        incoming().uid == userId &&
+        incoming().uid == request.auth.uid &&
+        incoming().email == normalizedAuthEmail() &&
+        incoming().isActive == true &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (
+          (
+            incoming().role == 'ADMIN' &&
+            !('inviteId' in incoming()) &&
+            !exists(/databases/$(database)/documents/companies/$(incoming().companyId)) &&
+            getAfter(/databases/$(database)/documents/companies/$(incoming().companyId)).data.ownerUid == request.auth.uid &&
+            getAfter(/databases/$(database)/documents/companies/$(incoming().companyId)).data.companyId == incoming().companyId
+          ) ||
+          (
+            'inviteId' in incoming() &&
+            isValidId(incoming().inviteId) &&
+            exists(/databases/$(database)/documents/staffInvites/$(incoming().inviteId)) &&
+            get(/databases/$(database)/documents/staffInvites/$(incoming().inviteId)).data.email == normalizedAuthEmail() &&
+            get(/databases/$(database)/documents/staffInvites/$(incoming().inviteId)).data.companyId == incoming().companyId &&
+            get(/databases/$(database)/documents/staffInvites/$(incoming().inviteId)).data.role == incoming().role &&
+            get(/databases/$(database)/documents/staffInvites/$(incoming().inviteId)).data.isActive == true
+          )
+        );
+      allow update: if isSignedIn() &&
+        isValidId(userId) &&
+        isValidUserProfile(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().email == existing().email &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          (
+            'companyId' in existing() &&
+            isCompanyAdmin(existing().companyId) &&
+            incoming().companyId == existing().companyId &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'role', 'isActive', 'updatedAt'])
+          ) ||
+          (
+            request.auth.uid == userId &&
+            !('companyId' in existing()) &&
+            incoming().role == 'ADMIN' &&
+            incoming().isActive == true &&
+            !exists(/databases/$(database)/documents/companies/$(incoming().companyId)) &&
+            getAfter(/databases/$(database)/documents/companies/$(incoming().companyId)).data.ownerUid == request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['companyId', 'fullName', 'role', 'isActive', 'updatedAt'])
+          )
+        );
+    }
+
+    match /staffInvites/{inviteId} {
+      allow get: if isSignedIn() && isValidId(inviteId) && (
+        existing().email == normalizedAuthEmail() ||
+        isCompanyAdmin(existing().companyId)
+      );
+      allow list: if isSignedIn() && (
+        resource.data.email == normalizedAuthEmail() ||
+        (
+          hasCompanyProfile() &&
+          userDoc(request.auth.uid).data.isActive == true &&
+          userDoc(request.auth.uid).data.role == 'ADMIN' &&
+          resource.data.companyId == userDoc(request.auth.uid).data.companyId
+        )
+      );
+      allow create: if isCompanyAdmin(incoming().companyId) &&
+        isValidId(inviteId) &&
+        isValidStaffInvite(incoming()) &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isCompanyAdmin(existing().companyId) &&
+        isValidId(inviteId) &&
+        isValidStaffInvite(incoming()) &&
+        incoming().companyId == existing().companyId &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'email', 'role', 'isActive', 'updatedAt']);
+      allow delete: if isCompanyAdmin(existing().companyId) && isValidId(inviteId);
+    }
+  }
+}

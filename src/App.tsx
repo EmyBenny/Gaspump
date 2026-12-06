@@ -18,17 +18,42 @@ import {
   X,
 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
+import { onAuthStateChanged, type User as FirebaseAuthUser } from 'firebase/auth';
+import {
+  collection,
+  doc,
+  limit,
+  onSnapshot,
+  orderBy,
+  query,
+  where,
+} from 'firebase/firestore';
 import type {
   PlantSettings,
-  RealtimeEvent,
-  ReportsSummary,
   SaleOrder,
+  StaffInvite,
   StockLedgerEntry,
   StorageTank,
   User,
   UserRole,
 } from './types';
-import { api, getAuthToken, setAuthToken, setUnauthorizedHandler } from './lib/api';
+import {
+  computeReportsSummary,
+  mapInviteDoc,
+  mapLedgerDoc,
+  mapOrderDoc,
+  mapSettingsDoc,
+  mapTankDoc,
+  mapUserDoc,
+  resolveUserSession,
+  signOutFirebase,
+} from './lib/api';
+import { auth, db } from './lib/firebase';
+import {
+  formatFirebaseUiError,
+  handleFirestoreError,
+  OperationType,
+} from './lib/firestoreErrors';
 import { cn, formatKg, formatTimeAgo } from './lib/utils';
 import { AuthView } from './components/AuthView';
 import { AdminDashboardView } from './components/AdminDashboardView';
@@ -107,10 +132,14 @@ export default function App() {
     return false;
   });
 
-  const [booting, setBooting] = useState(true);
+  const [authReady, setAuthReady] = useState(false);
+  const [authMode, setAuthMode] = useState<'SIGN_IN' | 'VERIFY_EMAIL' | 'NEEDS_SETUP' | 'INACTIVE'>(
+    'SIGN_IN'
+  );
+  const [pendingEmail, setPendingEmail] = useState<string | null>(null);
+  const [suggestedName, setSuggestedName] = useState<string | null>(null);
+  const [hasLegacyUserDoc, setHasLegacyUserDoc] = useState(false);
   const [bootError, setBootError] = useState<string | null>(null);
-  const [needsInitialSetup, setNeedsInitialSetup] = useState(false);
-  const [initialPlantName, setInitialPlantName] = useState('CalorGrid LPG Plant');
 
   const [user, setUser] = useState<User | null>(null);
   const [settings, setSettings] = useState<PlantSettings | null>(null);
@@ -123,13 +152,12 @@ export default function App() {
   const notifRef = useRef<HTMLDivElement | null>(null);
   const profileRef = useRef<HTMLDivElement | null>(null);
 
-  // Domain state
+  // Domain state (synced in real time via company-scoped Firestore onSnapshot)
   const [tanks, setTanks] = useState<StorageTank[]>([]);
   const [orders, setOrders] = useState<SaleOrder[]>([]);
   const [ledger, setLedger] = useState<StockLedgerEntry[]>([]);
-  const [dashboardSummary, setDashboardSummary] = useState<ReportsSummary | null>(null);
-  const [reports, setReports] = useState<ReportsSummary | null>(null);
   const [staffUsers, setStaffUsers] = useState<User[]>([]);
+  const [staffInvites, setStaffInvites] = useState<StaffInvite[]>([]);
   const [dateFrom, setDateFrom] = useState<string>(() => isoDateDaysAgo(6));
   const [dateTo, setDateTo] = useState<string>(() => isoDateDaysAgo(0));
 
@@ -139,11 +167,13 @@ export default function App() {
     docType: PrintDocumentType;
   }>({ order: null, docType: 'RECEIPT' });
 
-  // WebSocket & live notifications
-  const [wsConnected, setWsConnected] = useState(false);
+  // Live sync & notifications
+  const [liveSyncActive, setLiveSyncActive] = useState(false);
   const [notifications, setNotifications] = useState<PlantNotification[]>([]);
   const [toast, setToast] = useState<string | null>(null);
   const toastTimer = useRef<number | null>(null);
+  const knownOrderStateRef = useRef<Map<string, string>>(new Map());
+  const initialOrdersLoadedRef = useRef(false);
 
   const showToast = useCallback((message: string) => {
     setToast(message);
@@ -153,12 +183,9 @@ export default function App() {
     toastTimer.current = window.setTimeout(() => setToast(null), 4000);
   }, []);
 
-  const pushNotification = useCallback(
-    (entry: Omit<PlantNotification, 'read'>) => {
-      setNotifications((prev) => [{ ...entry, read: false }, ...prev].slice(0, 15));
-    },
-    []
-  );
+  const pushNotification = useCallback((entry: Omit<PlantNotification, 'read'>) => {
+    setNotifications((prev) => [{ ...entry, read: false }, ...prev].slice(0, 15));
+  }, []);
 
   useEffect(() => {
     document.documentElement.classList.toggle('dark', isDark);
@@ -188,245 +215,285 @@ export default function App() {
     };
   }, []);
 
-  const checkAuthStatus = useCallback(async () => {
+  const evaluateFirebaseUser = useCallback(async (fbUser: FirebaseAuthUser | null) => {
     setBootError(null);
-    try {
-      const res = await api.getAuthStatus();
-      setNeedsInitialSetup(res.needsInitialSetup);
-      setInitialPlantName(res.plantName);
-    } catch (err) {
-      setBootError(
-        err instanceof Error ? err.message : 'Unable to reach plant backend API.'
-      );
-    } finally {
-      setBooting(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    void checkAuthStatus();
-  }, [checkAuthStatus]);
-
-  useEffect(() => {
-    setUnauthorizedHandler((msg) => {
-      setAuthToken(null);
+    if (!fbUser) {
       setUser(null);
+      setSettings(null);
+      setPendingEmail(null);
+      setSuggestedName(null);
+      setHasLegacyUserDoc(false);
+      setAuthMode('SIGN_IN');
       setOrders([]);
       setTanks([]);
       setLedger([]);
-      setDashboardSummary(null);
-      setReports(null);
       setStaffUsers([]);
+      setStaffInvites([]);
       setNotifications([]);
-      setProfileOpen(false);
-      setNotifOpen(false);
-      setBootError(`${msg}. Please sign in again.`);
-      void api
-        .getAuthStatus()
-        .then((res) => {
-          setNeedsInitialSetup(res.needsInitialSetup);
-          setInitialPlantName(res.plantName);
-        })
-        .catch(() => {});
-    });
-    return () => setUnauthorizedHandler(null);
-  }, []);
-
-  const loadWorkspaceData = useCallback(
-    async (currentUser: User, from = dateFrom, to = dateTo) => {
-      const workspace = await api.getWorkspace({ from, to });
-      setSettings(workspace.settings);
-      setTanks(workspace.tanks);
-      setOrders(workspace.orders);
-
-      const lowAlerts = workspace.tanks.filter(
-        (t) => t.currentStockKg <= t.lowStockThresholdKg
-      );
-      if (lowAlerts.length > 0) {
-        setNotifications((prev) => [
-          ...lowAlerts.map((t) => ({
-            id: `low-${t.id}`,
-            title: `Low LPG Stock: ${t.name}`,
-            detail: `${formatKg(t.currentStockKg)} remaining (below ${formatKg(t.lowStockThresholdKg)})`,
-            createdAt: t.updatedAt,
-            targetTab: (currentUser.role === 'ATTENDANT' ? 'ATTENDANT' : 'INVENTORY') as AppTab,
-            kind: 'ALERT' as const,
-            read: false,
-          })),
-          ...prev.filter((p) => !p.id.startsWith('low-')),
-        ]);
-      }
-
-      if (currentUser.role === 'ADMIN' || currentUser.role === 'CASHIER') {
-        setLedger(workspace.ledger);
-        setDashboardSummary(workspace.dashboardSummary);
-        setReports(workspace.reports);
-      }
-      if (currentUser.role === 'ADMIN') {
-        setStaffUsers(workspace.users);
-      }
-    },
-    [dateFrom, dateTo]
-  );
-
-  // WebSocket Real-Time Sync with clean fallback for serverless hosts (e.g. Vercel)
-  useEffect(() => {
-    const token = getAuthToken();
-    if (!user || !token) {
-      setWsConnected(false);
+      setLiveSyncActive(false);
+      initialOrdersLoadedRef.current = false;
+      knownOrderStateRef.current.clear();
+      setAuthReady(true);
       return;
     }
 
-    let ws: WebSocket | null = null;
-    let reconnectTimer: number | null = null;
-    let disposed = false;
-    let consecutiveFailures = 0;
-
-    const connect = () => {
-      if (disposed || consecutiveFailures >= 2) return;
-      const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-      let opened = false;
-
-      try {
-        ws = new WebSocket(`${protocol}//${window.location.host}/ws`);
-      } catch {
-        consecutiveFailures = 2;
-        setWsConnected(false);
-        return;
+    try {
+      const res = await resolveUserSession(fbUser);
+      if (res.status === 'VERIFY_EMAIL') {
+        setUser(null);
+        setSettings(null);
+        setPendingEmail(res.email);
+        setAuthMode('VERIFY_EMAIL');
+      } else if (res.status === 'INACTIVE') {
+        setUser(null);
+        setSettings(null);
+        setPendingEmail(res.email);
+        setAuthMode('INACTIVE');
+      } else if (res.status === 'NEEDS_SETUP') {
+        setUser(null);
+        setSettings(null);
+        setPendingEmail(res.email);
+        setSuggestedName(res.suggestedName);
+        setHasLegacyUserDoc(res.hasLegacyUserDoc);
+        setAuthMode('NEEDS_SETUP');
+      } else {
+        setUser(res.user);
+        setSettings(res.settings);
+        setPendingEmail(null);
+        setSuggestedName(null);
+        setHasLegacyUserDoc(false);
+        setActiveTab(defaultTabForRole(res.user.role));
       }
+    } catch (err) {
+      setUser(null);
+      setSettings(null);
+      setAuthMode('SIGN_IN');
+      setBootError(formatFirebaseUiError(err));
+    } finally {
+      setAuthReady(true);
+    }
+  }, []);
 
-      ws.onopen = () => {
-        opened = true;
-        consecutiveFailures = 0;
-        ws?.send(JSON.stringify({ type: 'auth', token }));
-      };
+  // Firebase Auth listener
+  useEffect(() => {
+    const unsub = onAuthStateChanged(auth, (fbUser) => {
+      void evaluateFirebaseUser(fbUser);
+    });
+    return unsub;
+  }, [evaluateFirebaseUser]);
 
-      ws.onmessage = (event) => {
-        try {
-          const msg = JSON.parse(event.data as string) as
-            | { type: 'auth:ok' }
-            | RealtimeEvent;
+  // Company-scoped real-time Firestore onSnapshot listeners
+  const userId = user?.id ?? null;
+  const userRole = user?.role ?? null;
+  const companyId = user?.companyId || settings?.companyId || null;
+  const hasSettings = Boolean(settings);
 
-          if (msg.type === 'auth:ok') {
-            setWsConnected(true);
+  useEffect(() => {
+    if (!authReady || !userId || !userRole || !companyId || !hasSettings) {
+      setLiveSyncActive(false);
+      return;
+    }
+
+    const unsubscribes: Array<() => void> = [];
+
+    // 1. Live Company Settings
+    const companyRef = doc(db, 'companies', companyId);
+    unsubscribes.push(
+      onSnapshot(
+        companyRef,
+        (snap) => {
+          if (snap.exists()) {
+            setSettings(mapSettingsDoc(snap.id, snap.data()));
+          }
+          setLiveSyncActive(true);
+        },
+        (error) => {
+          handleFirestoreError(error, OperationType.GET, `companies/${companyId}`);
+        }
+      )
+    );
+
+    // 2. Live Company Tanks & Low-Stock Alerts
+    const tanksQuery = query(collection(db, 'companies', companyId, 'tanks'), limit(50));
+    unsubscribes.push(
+      onSnapshot(
+        tanksQuery,
+        (snap) => {
+          const tankList = snap.docs
+            .map((d) => mapTankDoc(d.id, d.data()))
+            .sort(
+              (a, b) =>
+                Number(b.isActiveDispensing) - Number(a.isActiveDispensing) ||
+                a.name.localeCompare(b.name)
+            );
+          setTanks(tankList);
+          const lowAlerts = tankList.filter((t) => t.currentStockKg <= t.lowStockThresholdKg);
+          if (lowAlerts.length > 0) {
+            setNotifications((prev) => [
+              ...lowAlerts.map((t) => ({
+                id: `low-${t.id}`,
+                title: `Low LPG Stock: ${t.name}`,
+                detail: `${formatKg(t.currentStockKg)} remaining (below ${formatKg(t.lowStockThresholdKg)})`,
+                createdAt: t.updatedAt,
+                targetTab: (userRole === 'ATTENDANT' ? 'ATTENDANT' : 'INVENTORY') as AppTab,
+                kind: 'ALERT' as const,
+                read: false,
+              })),
+              ...prev.filter((p) => !p.id.startsWith('low-')),
+            ]);
+          }
+        },
+        (error) => {
+          handleFirestoreError(error, OperationType.LIST, `companies/${companyId}/tanks`);
+        }
+      )
+    );
+
+    // 3. Live Company Sale Orders (Cashier POS <-> Attendant Tablet <-> Admin Dashboard)
+    const ordersQuery = query(
+      collection(db, 'companies', companyId, 'saleOrders'),
+      orderBy('createdAt', 'desc'),
+      limit(300)
+    );
+    unsubscribes.push(
+      onSnapshot(
+        ordersQuery,
+        (snap) => {
+          const orderList = snap.docs.map((d) => mapOrderDoc(d.id, d.data()));
+          setOrders(orderList);
+
+          if (!initialOrdersLoadedRef.current) {
+            const map = new Map<string, string>();
+            for (const o of orderList) {
+              map.set(o.id, o.status);
+            }
+            knownOrderStateRef.current = map;
+            initialOrdersLoadedRef.current = true;
             return;
           }
 
-          if (msg.type === 'order:created') {
-            setOrders((prev) => {
-              if (prev.some((o) => o.id === msg.payload.id)) return prev;
-              return [msg.payload, ...prev];
-            });
-            showToast(
-              `New Pending Fill: ${msg.payload.receiptNumber} (${formatKg(msg.payload.quantityKg)})`
-            );
-            pushNotification({
-              id: `ord-new-${msg.payload.id}`,
-              title: `Pending Fill: ${msg.payload.receiptNumber}`,
-              detail: `${formatKg(msg.payload.quantityKg)} queued by ${msg.payload.cashierName}`,
-              createdAt: msg.payload.createdAt,
-              targetTab: user.role === 'CASHIER' ? 'REPORTS' : 'ATTENDANT',
-              kind: 'PENDING',
-            });
-            if (user.role === 'ADMIN' || user.role === 'CASHIER') {
-              api.getReportsSummary({ days: 7 }).then(setDashboardSummary).catch(() => {});
-              api.getReportsSummary({ from: dateFrom, to: dateTo }).then(setReports).catch(() => {});
-              api.listLedger(250).then(setLedger).catch(() => {});
+          for (const o of orderList) {
+            const prevStatus = knownOrderStateRef.current.get(o.id);
+            if (!prevStatus) {
+              knownOrderStateRef.current.set(o.id, o.status);
+              if (o.status === 'PENDING_FILL') {
+                showToast(`New Pending Fill: ${o.receiptNumber} (${formatKg(o.quantityKg)})`);
+                pushNotification({
+                  id: `ord-new-${o.id}`,
+                  title: `Pending Fill: ${o.receiptNumber}`,
+                  detail: `${formatKg(o.quantityKg)} queued by ${o.cashierName}`,
+                  createdAt: o.createdAt,
+                  targetTab: userRole === 'CASHIER' ? 'REPORTS' : 'ATTENDANT',
+                  kind: 'PENDING',
+                });
+              }
+            } else if (prevStatus !== o.status) {
+              knownOrderStateRef.current.set(o.id, o.status);
+              if (o.status === 'COMPLETED') {
+                pushNotification({
+                  id: `ord-done-${o.id}`,
+                  title: `Fill Completed: ${o.receiptNumber}`,
+                  detail: `${formatKg(o.quantityKg)} verified by ${o.attendantName ?? 'Attendant'}`,
+                  createdAt: o.completedAt ?? new Date().toISOString(),
+                  targetTab: userRole === 'ATTENDANT' ? 'ATTENDANT' : 'REPORTS',
+                  kind: 'COMPLETED',
+                });
+              }
             }
-          } else if (msg.type === 'order:updated') {
-            setOrders((prev) =>
-              prev.map((o) => (o.id === msg.payload.id ? msg.payload : o))
-            );
-            if (msg.payload.status === 'COMPLETED') {
-              pushNotification({
-                id: `ord-done-${msg.payload.id}`,
-                title: `Fill Completed: ${msg.payload.receiptNumber}`,
-                detail: `${formatKg(msg.payload.quantityKg)} verified by ${msg.payload.attendantName ?? 'Attendant'}`,
-                createdAt: msg.payload.completedAt ?? new Date().toISOString(),
-                targetTab: user.role === 'ATTENDANT' ? 'ATTENDANT' : 'REPORTS',
-                kind: 'COMPLETED',
-              });
-            }
-            if (user.role === 'ADMIN' || user.role === 'CASHIER') {
-              api.getReportsSummary({ days: 7 }).then(setDashboardSummary).catch(() => {});
-              api.getReportsSummary({ from: dateFrom, to: dateTo }).then(setReports).catch(() => {});
-            }
-          } else if (msg.type === 'inventory:updated') {
-            setTanks(msg.payload);
-            if (user.role === 'ADMIN' || user.role === 'CASHIER') {
-              api.listLedger(250).then(setLedger).catch(() => {});
-              api.getReportsSummary({ days: 7 }).then(setDashboardSummary).catch(() => {});
-              api.getReportsSummary({ from: dateFrom, to: dateTo }).then(setReports).catch(() => {});
-            }
-          } else if (msg.type === 'settings:updated') {
-            setSettings(msg.payload);
           }
-        } catch {
-          // Ignore invalid socket frame
+        },
+        (error) => {
+          handleFirestoreError(error, OperationType.LIST, `companies/${companyId}/saleOrders`);
         }
-      };
+      )
+    );
 
-      ws.onclose = () => {
-        setWsConnected(false);
-        if (!opened) {
-          consecutiveFailures += 1;
-        }
-        if (!disposed && consecutiveFailures < 2) {
-          reconnectTimer = window.setTimeout(connect, 2500);
-        }
-      };
-    };
+    // 4. Company Stock Ledger (Cashier & Admin)
+    if (userRole === 'ADMIN' || userRole === 'CASHIER') {
+      const ledgerQuery = query(
+        collection(db, 'companies', companyId, 'stockLedger'),
+        orderBy('createdAt', 'desc'),
+        limit(250)
+      );
+      unsubscribes.push(
+        onSnapshot(
+          ledgerQuery,
+          (snap) => {
+            setLedger(snap.docs.map((d) => mapLedgerDoc(d.id, d.data())));
+          },
+          (error) => {
+            handleFirestoreError(error, OperationType.LIST, `companies/${companyId}/stockLedger`);
+          }
+        )
+      );
+    }
 
-    connect();
+    // 5. Company Staff Roster & Invites (Company Admin only)
+    if (userRole === 'ADMIN') {
+      const usersQuery = query(
+        collection(db, 'users'),
+        where('companyId', '==', companyId),
+        limit(200)
+      );
+      unsubscribes.push(
+        onSnapshot(
+          usersQuery,
+          (snap) => {
+            setStaffUsers(
+              snap.docs
+                .map((d) => mapUserDoc(d.id, d.data()))
+                .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+            );
+          },
+          (error) => {
+            handleFirestoreError(error, OperationType.LIST, 'users');
+          }
+        )
+      );
+
+      const invitesQuery = query(
+        collection(db, 'staffInvites'),
+        where('companyId', '==', companyId),
+        limit(200)
+      );
+      unsubscribes.push(
+        onSnapshot(
+          invitesQuery,
+          (snap) => {
+            setStaffInvites(
+              snap.docs
+                .map((d) => mapInviteDoc(d.id, d.data()))
+                .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+            );
+          },
+          (error) => {
+            handleFirestoreError(error, OperationType.LIST, 'staffInvites');
+          }
+        )
+      );
+    }
 
     return () => {
-      disposed = true;
-      if (reconnectTimer) window.clearTimeout(reconnectTimer);
-      if (ws && ws.readyState === WebSocket.OPEN) {
-        ws.close();
+      for (const unsub of unsubscribes) {
+        unsub();
       }
     };
-  }, [user, dateFrom, dateTo, showToast, pushNotification]);
+  }, [authReady, userId, userRole, companyId, hasSettings, showToast, pushNotification]);
 
-  // HTTP polling fallback when WebSocket is unavailable (e.g. Vercel serverless deployments)
-  useEffect(() => {
-    if (!user || wsConnected) return;
-    const interval = window.setInterval(() => {
-      if (document.visibilityState === 'visible') {
-        void loadWorkspaceData(user, dateFrom, dateTo).catch(() => {});
-      }
-    }, 4000);
-    return () => window.clearInterval(interval);
-  }, [user, wsConnected, loadWorkspaceData, dateFrom, dateTo]);
+  const dashboardSummary = useMemo(
+    () => (hasSettings ? computeReportsSummary(orders, tanks, { days: 7 }) : null),
+    [hasSettings, orders, tanks]
+  );
 
-  async function handleAuthenticated(payload: {
-    token: string;
-    user: User;
-    settings: PlantSettings;
-  }) {
-    setBootError(null);
-    setAuthToken(payload.token);
-    setUser(payload.user);
-    setSettings(payload.settings);
-    setNeedsInitialSetup(false);
-    setNotifications([]);
-    setActiveTab(defaultTabForRole(payload.user.role));
-    await loadWorkspaceData(payload.user, dateFrom, dateTo);
-  }
+  const reports = useMemo(
+    () => (hasSettings ? computeReportsSummary(orders, tanks, { from: dateFrom, to: dateTo }) : null),
+    [hasSettings, orders, tanks, dateFrom, dateTo]
+  );
 
-  function handleLogout() {
-    setBootError(null);
-    setAuthToken(null);
-    setUser(null);
-    setOrders([]);
-    setTanks([]);
-    setLedger([]);
-    setDashboardSummary(null);
-    setReports(null);
-    setStaffUsers([]);
-    setNotifications([]);
+  async function handleLogout() {
     setProfileOpen(false);
     setNotifOpen(false);
+    await signOutFirebase();
   }
 
   const allowedNav = useMemo(() => {
@@ -447,10 +514,10 @@ export default function App() {
     [notifications]
   );
 
-  if (booting) {
+  if (!authReady) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-background text-muted-foreground text-sm">
-        Initializing plant workspace...
+        Connecting to Firebase plant workspace...
       </div>
     );
   }
@@ -458,13 +525,24 @@ export default function App() {
   if (!user || !settings) {
     return (
       <AuthView
-        needsInitialSetup={needsInitialSetup}
-        initialPlantName={initialPlantName}
+        mode={authMode}
+        pendingEmail={pendingEmail}
+        suggestedName={suggestedName}
+        hasLegacyUserDoc={hasLegacyUserDoc}
         bootError={bootError}
-        onRetryConnection={() => void checkAuthStatus()}
         isDark={isDark}
         onToggleTheme={() => setIsDark((d) => !d)}
-        onAuthenticated={handleAuthenticated}
+        onRecheckSession={async () => {
+          await evaluateFirebaseUser(auth.currentUser);
+        }}
+        onSetupCompleted={({ user: commissionedUser, settings: commissionedSettings }) => {
+          setUser(commissionedUser);
+          setSettings(commissionedSettings);
+          setPendingEmail(null);
+          setSuggestedName(null);
+          setHasLegacyUserDoc(false);
+          setActiveTab(defaultTabForRole(commissionedUser.role));
+        }}
       />
     );
   }
@@ -517,7 +595,7 @@ export default function App() {
 
   return (
     <div className="min-h-screen flex bg-background text-foreground">
-      {/* Desktop Sidebar (248px) */}
+      {/* Desktop Sidebar */}
       <aside className="hidden lg:flex lg:w-62 lg:flex-col lg:fixed lg:inset-y-0 border-r border-sidebar-border bg-sidebar">
         <div className="h-14 px-5 flex items-center gap-2.5 border-b border-sidebar-border">
           <div className="w-7 h-7 rounded-lg bg-primary text-primary-foreground flex items-center justify-center shrink-0">
@@ -613,7 +691,7 @@ export default function App() {
 
       {/* Main Content Area */}
       <div className="flex-1 lg:pl-62 flex flex-col min-w-0">
-        {/* Top Bar with Breadcrumbs, Live Notifications, Theme Switch & User Profile */}
+        {/* Top Bar */}
         <header className="h-14 sticky top-0 z-30 border-b border-border bg-card/95 backdrop-blur-xs px-4 sm:px-6 flex items-center justify-between gap-4">
           <div className="flex items-center gap-3 min-w-0">
             <button
@@ -626,7 +704,7 @@ export default function App() {
             </button>
             <div className="flex items-center gap-2 text-sm min-w-0">
               <span className="text-muted-foreground hidden sm:inline whitespace-nowrap">
-                Plant Operations
+                {settings.plantName}
               </span>
               <span className="text-border hidden sm:inline">/</span>
               <h1 className="font-semibold text-foreground truncate">
@@ -771,7 +849,7 @@ export default function App() {
                         {user.email}
                       </div>
                       <div className="text-[11px] text-accent font-medium mt-1">
-                        {roleLabel}
+                        {roleLabel} · {settings.plantName}
                       </div>
                     </div>
 
@@ -820,7 +898,7 @@ export default function App() {
           )}
         </AnimatePresence>
 
-        {/* Module Viewport with Smooth Page Transitions */}
+        {/* Module Viewport */}
         <main className="flex-1 p-4 sm:p-6 max-w-[1440px] w-full mx-auto">
           <PageTransition pageKey={activeTab}>
             {activeTab === 'DASHBOARD' && user.role === 'ADMIN' && (
@@ -844,7 +922,6 @@ export default function App() {
                   setOrders((prev) =>
                     prev.some((o) => o.id === order.id) ? prev : [order, ...prev]
                   );
-                  api.listTanks().then(setTanks).catch(() => {});
                   setPrintState({ order, docType: 'RECEIPT' });
                 }}
                 onReprintReceipt={(order) => setPrintState({ order, docType: 'RECEIPT' })}
@@ -855,7 +932,8 @@ export default function App() {
               <AttendantTabletView
                 orders={orders}
                 settings={settings}
-                wsConnected={wsConnected}
+                attendantName={user.fullName}
+                wsConnected={liveSyncActive}
                 onOrderUpdated={(updated) => {
                   setOrders((prev) => prev.map((o) => (o.id === updated.id ? updated : o)));
                 }}
@@ -872,12 +950,7 @@ export default function App() {
                 settings={settings}
                 userRole={user.role}
                 onRefresh={async () => {
-                  await Promise.all([
-                    api.listTanks().then(setTanks),
-                    api.listLedger(250).then(setLedger),
-                    api.getReportsSummary({ days: 7 }).then(setDashboardSummary),
-                    api.getReportsSummary({ from: dateFrom, to: dateTo }).then(setReports),
-                  ]);
+                  // Firestore onSnapshot automatically syncs updated tanks & ledger
                 }}
               />
             )}
@@ -893,7 +966,6 @@ export default function App() {
                 onChangeDateRange={(from, to) => {
                   setDateFrom(from);
                   setDateTo(to);
-                  api.getReportsSummary({ from, to }).then(setReports).catch(() => {});
                 }}
                 onOpenPrint={(order, docType) => setPrintState({ order, docType })}
               />
@@ -903,11 +975,11 @@ export default function App() {
               <SettingsStaffView
                 settings={settings}
                 users={staffUsers}
+                invites={staffInvites}
                 currentUserId={user.id}
                 onSettingsUpdated={(updated) => setSettings(updated)}
                 onUsersRefresh={async () => {
-                  const list = await api.listUsers();
-                  setStaffUsers(list);
+                  // Firestore onSnapshot automatically syncs users & invites
                 }}
               />
             )}

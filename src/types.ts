@@ -7,7 +7,19 @@ export type OrderStatus = 'PENDING_FILL' | 'IN_PROGRESS' | 'COMPLETED' | 'CANCEL
 export type StockMovementType = 'SALE_DEDUCTION' | 'RESTOCK' | 'ADJUSTMENT';
 
 export interface User {
-  id: number;
+  id: string;
+  companyId: string;
+  fullName: string;
+  email: string;
+  role: UserRole;
+  isActive: boolean;
+  createdAt: string;
+}
+
+export interface StaffInvite {
+  id: string;
+  companyId: string;
+  companyName: string;
   fullName: string;
   email: string;
   role: UserRole;
@@ -16,17 +28,21 @@ export interface User {
 }
 
 export interface PlantSettings {
+  companyId: string;
+  ownerUid?: string;
   plantName: string;
   plantAddress: string;
   plantPhone: string;
   currencySymbol: string;
   defaultPricePerKg: number;
   lowStockThresholdKg: number;
+  initialized?: boolean;
   updatedAt: string;
 }
 
 export interface StorageTank {
-  id: number;
+  id: string;
+  companyId: string;
   name: string;
   capacityKg: number;
   currentStockKg: number;
@@ -36,7 +52,8 @@ export interface StorageTank {
 }
 
 export interface SaleOrder {
-  id: number;
+  id: string;
+  companyId: string;
   receiptNumber: string;
   quantityKg: number;
   unitPrice: number;
@@ -47,11 +64,11 @@ export interface SaleOrder {
   customerPhone: string | null;
   cylinderNote: string | null;
   status: OrderStatus;
-  tankId: number;
+  tankId: string;
   tankName: string;
-  cashierId: number;
+  cashierId: string;
   cashierName: string;
-  attendantId: number | null;
+  attendantId: string | null;
   attendantName: string | null;
   createdAt: string;
   acceptedAt: string | null;
@@ -59,8 +76,9 @@ export interface SaleOrder {
 }
 
 export interface StockLedgerEntry {
-  id: number;
-  tankId: number;
+  id: string;
+  companyId: string;
+  tankId: string;
   tankName: string;
   movementType: StockMovementType;
   quantityDeltaKg: number;
@@ -68,7 +86,7 @@ export interface StockLedgerEntry {
   balanceAfterKg: number;
   referenceCode: string | null;
   notes: string | null;
-  operatorId: number | null;
+  operatorId: string | null;
   operatorName: string | null;
   createdAt: string;
 }
@@ -99,9 +117,3 @@ export interface ReportsSummary {
     percentage: number;
   }>;
 }
-
-export type RealtimeEvent =
-  | { type: 'order:created'; payload: SaleOrder }
-  | { type: 'order:updated'; payload: SaleOrder }
-  | { type: 'inventory:updated'; payload: StorageTank[] }
-  | { type: 'settings:updated'; payload: PlantSettings };

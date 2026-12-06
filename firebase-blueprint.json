@@ -1,0 +1,189 @@
+{
+  "entities": {
+    "Company": {
+      "title": "Company",
+      "description": "Tenant LPG gas pump company workspace, receipt header details, currency, and default price per kg",
+      "type": "object",
+      "properties": {
+        "companyId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "plantName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "plantAddress": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "plantPhone": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "currencySymbol": { "type": "string", "minLength": 1, "maxLength": 6 },
+        "defaultPricePerKg": { "type": "number" },
+        "lowStockThresholdKg": { "type": "number" },
+        "initialized": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "companyId",
+        "ownerUid",
+        "plantName",
+        "plantAddress",
+        "plantPhone",
+        "currencySymbol",
+        "defaultPricePerKg",
+        "lowStockThresholdKg",
+        "initialized",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated gas pump operator profile bound to a single company tenant and RBAC role",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "companyId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "fullName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "email": { "type": "string", "minLength": 3, "maxLength": 120 },
+        "role": { "type": "string", "enum": ["ADMIN", "CASHIER", "ATTENDANT"] },
+        "isActive": { "type": "boolean" },
+        "inviteId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "companyId", "fullName", "email", "role", "isActive", "createdAt", "updatedAt"]
+    },
+    "StaffInvite": {
+      "title": "StaffInvite",
+      "description": "Company-scoped staff authorization linking an operator email (Google or Email/Password) to a role",
+      "type": "object",
+      "properties": {
+        "companyId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "companyName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "fullName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "email": { "type": "string", "minLength": 3, "maxLength": 120 },
+        "role": { "type": "string", "enum": ["ADMIN", "CASHIER", "ATTENDANT"] },
+        "isActive": { "type": "boolean" },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["companyId", "companyName", "fullName", "email", "role", "isActive", "createdBy", "createdAt", "updatedAt"]
+    },
+    "StorageTank": {
+      "title": "StorageTank",
+      "description": "Company-scoped bulk LPG storage vessel with capacity, live stock level, and active dispensing flag",
+      "type": "object",
+      "properties": {
+        "companyId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "capacityKg": { "type": "number" },
+        "currentStockKg": { "type": "number" },
+        "lowStockThresholdKg": { "type": "number" },
+        "isActiveDispensing": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "companyId",
+        "name",
+        "capacityKg",
+        "currentStockKg",
+        "lowStockThresholdKg",
+        "isActiveDispensing",
+        "updatedAt"
+      ]
+    },
+    "SaleOrder": {
+      "title": "SaleOrder",
+      "description": "Company-scoped Cashier POS LPG sale ticket and Gas Attendant filling workflow state",
+      "type": "object",
+      "properties": {
+        "companyId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "receiptNumber": { "type": "string", "minLength": 4, "maxLength": 40 },
+        "quantityKg": { "type": "number" },
+        "unitPrice": { "type": "number" },
+        "totalAmount": { "type": "number" },
+        "paymentMethod": { "type": "string", "enum": ["CASH", "BANK_TRANSFER", "POS"] },
+        "paymentReference": { "type": "string", "maxLength": 100 },
+        "customerName": { "type": "string", "maxLength": 100 },
+        "customerPhone": { "type": "string", "maxLength": 40 },
+        "cylinderNote": { "type": "string", "maxLength": 160 },
+        "status": { "type": "string", "enum": ["PENDING_FILL", "IN_PROGRESS", "COMPLETED", "CANCELLED"] },
+        "tankId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "tankName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "cashierId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "cashierName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "attendantId": { "type": "string", "maxLength": 128 },
+        "attendantName": { "type": "string", "maxLength": 100 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "acceptedAt": { "type": "string", "format": "date-time" },
+        "completedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "companyId",
+        "receiptNumber",
+        "quantityKg",
+        "unitPrice",
+        "totalAmount",
+        "paymentMethod",
+        "status",
+        "tankId",
+        "tankName",
+        "cashierId",
+        "cashierName",
+        "createdAt"
+      ]
+    },
+    "StockLedgerEntry": {
+      "title": "StockLedgerEntry",
+      "description": "Immutable company-scoped audit log entry for bulk LPG sales deductions, restocks, and adjustments",
+      "type": "object",
+      "properties": {
+        "companyId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "tankId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "tankName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "movementType": { "type": "string", "enum": ["SALE_DEDUCTION", "RESTOCK", "ADJUSTMENT"] },
+        "quantityDeltaKg": { "type": "number" },
+        "balanceBeforeKg": { "type": "number" },
+        "balanceAfterKg": { "type": "number" },
+        "referenceCode": { "type": "string", "maxLength": 80 },
+        "notes": { "type": "string", "maxLength": 200 },
+        "operatorId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "operatorName": { "type": "string", "maxLength": 100 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "companyId",
+        "tankId",
+        "tankName",
+        "movementType",
+        "quantityDeltaKg",
+        "balanceBeforeKg",
+        "balanceAfterKg",
+        "operatorId",
+        "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/companies/{companyId}": {
+      "schema": { "$ref": "#/entities/Company" },
+      "description": "Gas pump company tenant profile and station configuration"
+    },
+    "/companies/{companyId}/tanks/{tankId}": {
+      "schema": { "$ref": "#/entities/StorageTank" },
+      "description": "LPG bulk storage tanks belonging to a specific company"
+    },
+    "/companies/{companyId}/saleOrders/{orderId}": {
+      "schema": { "$ref": "#/entities/SaleOrder" },
+      "description": "POS sale orders and attendant filling tickets belonging to a specific company"
+    },
+    "/companies/{companyId}/stockLedger/{entryId}": {
+      "schema": { "$ref": "#/entities/StockLedgerEntry" },
+      "description": "Append-only LPG inventory movement audit ledger belonging to a specific company"
+    },
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Operator user profiles keyed by Firebase Auth UID and bound to a companyId"
+    },
+    "/staffInvites/{inviteId}": {
+      "schema": { "$ref": "#/entities/StaffInvite" },
+      "description": "Company-scoped staff email invites and assigned roles"
+    }
+  }
+}
