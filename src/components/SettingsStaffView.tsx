@@ -31,7 +31,9 @@ export function SettingsStaffView({
     String(settings.lowStockThresholdKg)
   );
   const [savingSettings, setSavingSettings] = useState(false);
-  const [settingsMsg, setSettingsMsg] = useState<string | null>(null);
+  const [settingsMsg, setSettingsMsg] = useState<{ type: 'success' | 'error'; text: string } | null>(
+    null
+  );
 
   // Add user modal
   const [showAddUser, setShowAddUser] = useState(false);
@@ -60,9 +62,15 @@ export function SettingsStaffView({
         lowStockThresholdKg: Number(lowStockThresholdKg),
       });
       onSettingsUpdated(updated);
-      setSettingsMsg('Plant configuration and default LPG rate saved.');
+      setSettingsMsg({
+        type: 'success',
+        text: 'Plant configuration and default LPG rate saved.',
+      });
     } catch (err) {
-      setSettingsMsg(err instanceof Error ? err.message : 'Failed to save settings');
+      setSettingsMsg({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Failed to save settings',
+      });
     } finally {
       setSavingSettings(false);
     }
@@ -137,8 +145,15 @@ export function SettingsStaffView({
             </p>
           </div>
           {settingsMsg && (
-            <span className="text-xs font-medium text-emerald-700 dark:text-emerald-400">
-              {settingsMsg}
+            <span
+              className={cn(
+                'text-xs font-medium',
+                settingsMsg.type === 'error'
+                  ? 'text-rose-600 dark:text-rose-400'
+                  : 'text-emerald-700 dark:text-emerald-400'
+              )}
+            >
+              {settingsMsg.text}
             </span>
           )}
         </div>

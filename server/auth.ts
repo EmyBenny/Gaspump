@@ -1,11 +1,52 @@
 import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
 import type { UserRole } from '../src/types.js';
 
-// Runtime-generated fallback if SESSION_SECRET env var is not configured.
-const SESSION_SECRET =
-  process.env.SESSION_SECRET && process.env.SESSION_SECRET.length >= 16
-    ? process.env.SESSION_SECRET
-    : crypto.randomBytes(32).toString('hex');
+function resolveSessionSecret(): string {
+  const envSecret = process.env.SESSION_SECRET;
+  if (envSecret && envSecret.length >= 16) {
+    return envSecret;
+  }
+
+  const isServerless = Boolean(
+    process.env.VERCEL ||
+      process.env.VERCEL_ENV ||
+      process.env.AWS_LAMBDA_FUNCTION_NAME ||
+      process.env.NOW_REGION
+  );
+  const dataDir = isServerless
+    ? path.join('/tmp', 'calorgrid-data')
+    : path.resolve(process.cwd(), 'data');
+  const secretPath = path.join(dataDir, '.session-secret');
+
+  try {
+    if (!fs.existsSync(dataDir)) {
+      fs.mkdirSync(dataDir, { recursive: true });
+    }
+    if (fs.existsSync(secretPath)) {
+      const existing = fs.readFileSync(secretPath, 'utf8').trim();
+      if (existing.length >= 32) {
+        return existing;
+      }
+    }
+    const generated = crypto.randomBytes(32).toString('hex');
+    try {
+      fs.writeFileSync(secretPath, generated, { encoding: 'utf8', mode: 0o600, flag: 'wx' });
+      return generated;
+    } catch {
+      const existingAfterRace = fs.readFileSync(secretPath, 'utf8').trim();
+      if (existingAfterRace.length >= 32) {
+        return existingAfterRace;
+      }
+      return generated;
+    }
+  } catch {
+    return crypto.randomBytes(32).toString('hex');
+  }
+}
+
+const SESSION_SECRET = resolveSessionSecret();
 
 const TOKEN_TTL_MS = 1000 * 60 * 60 * 12; // 12 hours
 

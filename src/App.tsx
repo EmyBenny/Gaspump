@@ -28,7 +28,7 @@ import type {
   User,
   UserRole,
 } from './types';
-import { api, getAuthToken, setAuthToken } from './lib/api';
+import { api, getAuthToken, setAuthToken, setUnauthorizedHandler } from './lib/api';
 import { cn, formatKg, formatTimeAgo } from './lib/utils';
 import { AuthView } from './components/AuthView';
 import { AdminDashboardView } from './components/AdminDashboardView';
@@ -206,6 +206,31 @@ export default function App() {
   useEffect(() => {
     void checkAuthStatus();
   }, [checkAuthStatus]);
+
+  useEffect(() => {
+    setUnauthorizedHandler((msg) => {
+      setAuthToken(null);
+      setUser(null);
+      setOrders([]);
+      setTanks([]);
+      setLedger([]);
+      setDashboardSummary(null);
+      setReports(null);
+      setStaffUsers([]);
+      setNotifications([]);
+      setProfileOpen(false);
+      setNotifOpen(false);
+      setBootError(`${msg}. Please sign in again.`);
+      void api
+        .getAuthStatus()
+        .then((res) => {
+          setNeedsInitialSetup(res.needsInitialSetup);
+          setInitialPlantName(res.plantName);
+        })
+        .catch(() => {});
+    });
+    return () => setUnauthorizedHandler(null);
+  }, []);
 
   const loadWorkspaceData = useCallback(
     async (currentUser: User, from = dateFrom, to = dateTo) => {

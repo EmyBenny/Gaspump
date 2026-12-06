@@ -10,6 +10,7 @@ import type {
 } from '../types';
 
 let inMemoryToken: string | null = null;
+let unauthorizedHandler: ((message: string) => void) | null = null;
 
 export function setAuthToken(token: string | null) {
   inMemoryToken = token;
@@ -19,11 +20,16 @@ export function getAuthToken(): string | null {
   return inMemoryToken;
 }
 
+export function setUnauthorizedHandler(handler: ((message: string) => void) | null) {
+  unauthorizedHandler = handler;
+}
+
 async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
   const headers = new Headers(options.headers);
   if (options.body && !headers.has('Content-Type')) {
     headers.set('Content-Type', 'application/json');
   }
+  const hadAuth = Boolean(inMemoryToken);
   if (inMemoryToken) {
     headers.set('Authorization', `Bearer ${inMemoryToken}`);
   }
@@ -35,7 +41,12 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
 
   const data = (await res.json().catch(() => ({}))) as { error?: string } & T;
   if (!res.ok) {
-    throw new Error(data.error || `Request failed (${res.status})`);
+    const message = data.error || `Request failed (${res.status})`;
+    if (res.status === 401 && hadAuth && !path.startsWith('/api/auth/login')) {
+      inMemoryToken = null;
+      unauthorizedHandler?.(message);
+    }
+    throw new Error(message);
   }
   return data;
 }
