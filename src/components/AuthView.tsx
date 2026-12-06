@@ -8,6 +8,8 @@ import { Input } from './ui/Input';
 interface AuthViewProps {
   needsInitialSetup: boolean;
   initialPlantName: string;
+  bootError?: string | null;
+  onRetryConnection?: () => void;
   isDark: boolean;
   onToggleTheme: () => void;
   onAuthenticated: (payload: { token: string; user: User; settings: PlantSettings }) => void;
@@ -16,6 +18,8 @@ interface AuthViewProps {
 export function AuthView({
   needsInitialSetup,
   initialPlantName,
+  bootError,
+  onRetryConnection,
   isDark,
   onToggleTheme,
   onAuthenticated,
@@ -116,6 +120,20 @@ export function AuthView({
 
       <main className="flex-1 flex items-center justify-center p-6">
         <div className="w-full max-w-xl rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 sm:p-8 shadow-xs">
+          {bootError && (
+            <div className="mb-5 p-3.5 rounded-lg border border-amber-200 dark:border-amber-900 bg-amber-50 dark:bg-amber-950/40 text-xs text-amber-900 dark:text-amber-200 flex items-center justify-between gap-3">
+              <span>{bootError}</span>
+              {onRetryConnection && (
+                <button
+                  type="button"
+                  onClick={onRetryConnection}
+                  className="px-2.5 py-1 rounded border border-amber-300 dark:border-amber-700 font-semibold hover:bg-amber-100 dark:hover:bg-amber-900/50 cursor-pointer shrink-0"
+                >
+                  Retry
+                </button>
+              )}
+            </div>
+          )}
           {needsInitialSetup ? (
             <form onSubmit={handleSetup} className="space-y-6">
               <div>

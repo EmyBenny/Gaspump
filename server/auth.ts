@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import type { UserRole } from '../src/types.ts';
+import type { UserRole } from '../src/types.js';
 
 // Runtime-generated fallback if SESSION_SECRET env var is not configured.
 const SESSION_SECRET =

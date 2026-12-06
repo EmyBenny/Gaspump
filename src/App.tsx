@@ -108,6 +108,7 @@ export default function App() {
   });
 
   const [booting, setBooting] = useState(true);
+  const [bootError, setBootError] = useState<string | null>(null);
   const [needsInitialSetup, setNeedsInitialSetup] = useState(false);
   const [initialPlantName, setInitialPlantName] = useState('CalorGrid LPG Plant');
 
@@ -187,23 +188,24 @@ export default function App() {
     };
   }, []);
 
-  useEffect(() => {
-    let active = true;
-    api
-      .getAuthStatus()
-      .then((res) => {
-        if (!active) return;
-        setNeedsInitialSetup(res.needsInitialSetup);
-        setInitialPlantName(res.plantName);
-      })
-      .catch(() => {})
-      .finally(() => {
-        if (active) setBooting(false);
-      });
-    return () => {
-      active = false;
-    };
+  const checkAuthStatus = useCallback(async () => {
+    setBootError(null);
+    try {
+      const res = await api.getAuthStatus();
+      setNeedsInitialSetup(res.needsInitialSetup);
+      setInitialPlantName(res.plantName);
+    } catch (err) {
+      setBootError(
+        err instanceof Error ? err.message : 'Unable to reach plant backend API.'
+      );
+    } finally {
+      setBooting(false);
+    }
   }, []);
+
+  useEffect(() => {
+    void checkAuthStatus();
+  }, [checkAuthStatus]);
 
   const loadWorkspaceData = useCallback(
     async (currentUser: User, from = dateFrom, to = dateTo) => {
@@ -245,7 +247,7 @@ export default function App() {
     [dateFrom, dateTo]
   );
 
-  // WebSocket Real-Time Sync
+  // WebSocket Real-Time Sync with clean fallback for serverless hosts (e.g. Vercel)
   useEffect(() => {
     const token = getAuthToken();
     if (!user || !token) {
@@ -256,13 +258,24 @@ export default function App() {
     let ws: WebSocket | null = null;
     let reconnectTimer: number | null = null;
     let disposed = false;
+    let consecutiveFailures = 0;
 
     const connect = () => {
-      if (disposed) return;
+      if (disposed || consecutiveFailures >= 2) return;
       const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-      ws = new WebSocket(`${protocol}//${window.location.host}/ws`);
+      let opened = false;
+
+      try {
+        ws = new WebSocket(`${protocol}//${window.location.host}/ws`);
+      } catch {
+        consecutiveFailures = 2;
+        setWsConnected(false);
+        return;
+      }
 
       ws.onopen = () => {
+        opened = true;
+        consecutiveFailures = 0;
         ws?.send(JSON.stringify({ type: 'auth', token }));
       };
 
@@ -333,7 +346,10 @@ export default function App() {
 
       ws.onclose = () => {
         setWsConnected(false);
-        if (!disposed) {
+        if (!opened) {
+          consecutiveFailures += 1;
+        }
+        if (!disposed && consecutiveFailures < 2) {
           reconnectTimer = window.setTimeout(connect, 2500);
         }
       };
@@ -349,6 +365,17 @@ export default function App() {
       }
     };
   }, [user, dateFrom, dateTo, showToast, pushNotification]);
+
+  // HTTP polling fallback when WebSocket is unavailable (e.g. Vercel serverless deployments)
+  useEffect(() => {
+    if (!user || wsConnected) return;
+    const interval = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        void loadWorkspaceData(user, dateFrom, dateTo).catch(() => {});
+      }
+    }, 4000);
+    return () => window.clearInterval(interval);
+  }, [user, wsConnected, loadWorkspaceData, dateFrom, dateTo]);
 
   async function handleAuthenticated(payload: {
     token: string;
@@ -409,6 +436,8 @@ export default function App() {
       <AuthView
         needsInitialSetup={needsInitialSetup}
         initialPlantName={initialPlantName}
+        bootError={bootError}
+        onRetryConnection={() => void checkAuthStatus()}
         isDark={isDark}
         onToggleTheme={() => setIsDark((d) => !d)}
         onAuthenticated={handleAuthenticated}

@@ -12,10 +12,20 @@ import type {
   StorageTank,
   User,
   UserRole,
-} from '../src/types.ts';
-import { hashPassword } from './auth.ts';
+} from '../src/types.js';
+import { hashPassword } from './auth.js';
 
-const DATA_DIR = path.resolve(process.cwd(), 'data');
+const IS_SERVERLESS = Boolean(
+  process.env.VERCEL ||
+    process.env.VERCEL_ENV ||
+    process.env.AWS_LAMBDA_FUNCTION_NAME ||
+    process.env.NOW_REGION
+);
+
+const DATA_DIR = IS_SERVERLESS
+  ? path.join('/tmp', 'calorgrid-data')
+  : path.resolve(process.cwd(), 'data');
+
 if (!fs.existsSync(DATA_DIR)) {
   fs.mkdirSync(DATA_DIR, { recursive: true });
 }
@@ -23,8 +33,13 @@ if (!fs.existsSync(DATA_DIR)) {
 const DB_PATH = path.join(DATA_DIR, 'calorgrid.db');
 const db = new DatabaseSync(DB_PATH);
 
+try {
+  db.exec('PRAGMA journal_mode = WAL;');
+} catch {
+  // Fallback cleanly if filesystem does not support WAL
+}
+
 db.exec(`
-  PRAGMA journal_mode = WAL;
   PRAGMA foreign_keys = ON;
 
   CREATE TABLE IF NOT EXISTS plant_settings (

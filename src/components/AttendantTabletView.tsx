@@ -166,13 +166,10 @@ export function AttendantTabletView({
 
             <div className="hidden sm:flex items-center gap-2 px-3 h-12 rounded-xl border border-border bg-muted/40 text-xs font-medium text-muted-foreground whitespace-nowrap shrink-0">
               <span
-                className={cn(
-                  'w-2 h-2 rounded-full',
-                  wsConnected ? 'bg-emerald-500' : 'bg-amber-500'
-                )}
+                className="w-2 h-2 rounded-full bg-emerald-500"
                 aria-hidden="true"
               />
-              <span>{wsConnected ? 'Live Queue' : 'Syncing'}</span>
+              <span>{wsConnected ? 'Live Queue' : 'Auto-Sync'}</span>
             </div>
           </div>
         </div>
