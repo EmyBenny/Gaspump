@@ -178,32 +178,75 @@ export async function signInWithGooglePopup(): Promise<FirebaseAuthUser> {
   return result.user;
 }
 
+export async function sendVerificationWithFallback(fbUser: FirebaseAuthUser): Promise<void> {
+  if (typeof window !== 'undefined' && window.location.origin.startsWith('http')) {
+    try {
+      await sendEmailVerification(fbUser, {
+        url: `${window.location.origin}/`,
+        handleCodeInApp: false,
+      });
+      return;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (
+        !msg.includes('auth/unauthorized-continue-uri') &&
+        !msg.includes('auth/invalid-continue-uri')
+      ) {
+        throw err;
+      }
+    }
+  }
+  await sendEmailVerification(fbUser);
+}
+
 export async function signInWithEmailPassword(
   email: string,
   password: string
-): Promise<FirebaseAuthUser> {
+): Promise<{ user: FirebaseAuthUser; verificationSent: boolean; verificationError: string | null }> {
   const result = await signInWithEmailAndPassword(auth, email.trim().toLowerCase(), password);
-  return result.user;
+  if (!result.user.emailVerified) {
+    try {
+      await sendVerificationWithFallback(result.user);
+      return { user: result.user, verificationSent: true, verificationError: null };
+    } catch (err) {
+      return {
+        user: result.user,
+        verificationSent: false,
+        verificationError: err instanceof Error ? err.message : String(err),
+      };
+    }
+  }
+  return { user: result.user, verificationSent: false, verificationError: null };
 }
 
 export async function signUpWithEmailPassword(
   fullName: string,
   email: string,
   password: string
-): Promise<FirebaseAuthUser> {
+): Promise<{ user: FirebaseAuthUser; verificationSent: boolean; verificationError: string | null }> {
   const normalizedEmail = email.trim().toLowerCase();
   const cleanName = clampStr(fullName, 100) || normalizedEmail.split('@')[0] || 'Operator';
   const result = await createUserWithEmailAndPassword(auth, normalizedEmail, password);
-  await updateProfile(result.user, { displayName: cleanName });
-  await sendEmailVerification(result.user);
-  return result.user;
+
+  // Send verification email immediately without waiting on profile metadata
+  let verificationSent = false;
+  let verificationError: string | null = null;
+  try {
+    await sendVerificationWithFallback(result.user);
+    verificationSent = true;
+  } catch (err) {
+    verificationError = err instanceof Error ? err.message : String(err);
+  }
+
+  await updateProfile(result.user, { displayName: cleanName }).catch(() => undefined);
+  return { user: result.user, verificationSent, verificationError };
 }
 
 export async function resendVerificationEmail(): Promise<void> {
   if (!auth.currentUser) {
     throw new Error('No active sign-in session found.');
   }
-  await sendEmailVerification(auth.currentUser);
+  await sendVerificationWithFallback(auth.currentUser);
 }
 
 export async function reloadCurrentUser(): Promise<FirebaseAuthUser | null> {

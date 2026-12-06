@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import {
   Building2,
   CheckCircle2,
@@ -76,6 +76,39 @@ export function AuthView({
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [resendCooldown, setResendCooldown] = useState(0);
+  const lastFocusCheckRef = useRef(0);
+
+  useEffect(() => {
+    if (resendCooldown <= 0) return;
+    const timer = window.setTimeout(() => setResendCooldown((c) => Math.max(0, c - 1)), 1000);
+    return () => window.clearTimeout(timer);
+  }, [resendCooldown]);
+
+  // Automatically detect verification when user returns from their email tab
+  useEffect(() => {
+    if (mode !== 'VERIFY_EMAIL') return;
+    const checkOnReturn = async () => {
+      if (document.visibilityState === 'hidden') return;
+      const now = Date.now();
+      if (now - lastFocusCheckRef.current < 3000) return;
+      lastFocusCheckRef.current = now;
+      try {
+        const refreshed = await reloadCurrentUser();
+        if (refreshed?.emailVerified) {
+          await onRecheckSession();
+        }
+      } catch {
+        // Ignore passive background check errors
+      }
+    };
+    window.addEventListener('focus', checkOnReturn);
+    document.addEventListener('visibilitychange', checkOnReturn);
+    return () => {
+      window.removeEventListener('focus', checkOnReturn);
+      document.removeEventListener('visibilitychange', checkOnReturn);
+    };
+  }, [mode, onRecheckSession]);
 
   async function handleGoogleLogin() {
     setError(null);
@@ -103,7 +136,7 @@ export function AuthView({
       setSubmitting(true);
       try {
         await sendPasswordReset(email);
-        setNotice(`Password reset email sent to ${email.trim().toLowerCase()}. Check your inbox.`);
+        setNotice(`Password reset email sent to ${email.trim().toLowerCase()}. Check your Inbox and Spam folder.`);
         setForgotMode(false);
       } catch (err) {
         setError(formatFirebaseUiError(err));
@@ -126,9 +159,27 @@ export function AuthView({
           setSubmitting(false);
           return;
         }
-        await signUpWithEmailPassword(fullName, email, password);
+        const res = await signUpWithEmailPassword(fullName, email, password);
+        if (res.verificationSent) {
+          setNotice(
+            `Verification link sent to ${res.user.email} at ${new Date().toLocaleTimeString()}. Check both your Inbox and Spam/Junk folder.`
+          );
+          setResendCooldown(45);
+        } else if (res.verificationError) {
+          setError(
+            `Account created, but sending the verification email failed: ${formatFirebaseUiError(res.verificationError)}`
+          );
+        }
       } else {
-        await signInWithEmailPassword(email, password);
+        const res = await signInWithEmailPassword(email, password);
+        if (res.verificationSent) {
+          setNotice(
+            `Fresh verification link sent to ${res.user.email}. Check your Inbox and Spam/Junk folder.`
+          );
+          setResendCooldown(45);
+        } else if (res.verificationError) {
+          setError(formatFirebaseUiError(res.verificationError));
+        }
       }
     } catch (err) {
       setError(formatFirebaseUiError(err));
@@ -145,7 +196,7 @@ export function AuthView({
       const refreshed = await reloadCurrentUser();
       if (!refreshed?.emailVerified) {
         setError(
-          'Your email is not marked verified yet. Click the verification link in your inbox, then try again.'
+          'Your email is not verified yet. Open the verification email in your Inbox or Spam folder and click the link first.'
         );
       } else {
         await onRecheckSession();
@@ -158,12 +209,16 @@ export function AuthView({
   }
 
   async function handleResendVerification() {
+    if (resendCooldown > 0) return;
     setError(null);
     setNotice(null);
     setSubmitting(true);
     try {
       await resendVerificationEmail();
-      setNotice(`Verification link re-sent to ${pendingEmail ?? 'your email'}.`);
+      setNotice(
+        `Verification link re-sent to ${pendingEmail ?? 'your email'} at ${new Date().toLocaleTimeString()}. Check Inbox and Spam/Junk.`
+      );
+      setResendCooldown(45);
     } catch (err) {
       setError(formatFirebaseUiError(err));
     } finally {
@@ -174,6 +229,7 @@ export function AuthView({
   async function handleSwitchAccount() {
     setError(null);
     setNotice(null);
+    setResendCooldown(0);
     await signOutFirebase();
   }
 
@@ -430,11 +486,15 @@ export function AuthView({
                   Verify your email address
                 </h1>
                 <p className="text-sm text-slate-600 dark:text-slate-400 mt-1.5 leading-relaxed">
-                  We sent a verification link to{' '}
+                  We dispatched a verification email to{' '}
                   <span className="font-mono font-medium text-slate-900 dark:text-slate-100">
                     {pendingEmail}
                   </span>
-                  . Click the link in your inbox (check spam if needed), then click below to continue into your plant workspace.
+                  . Look for a message from{' '}
+                  <span className="font-mono text-xs text-slate-800 dark:text-slate-200">
+                    noreply@named-topic-j8gvj.firebaseapp.com
+                  </span>{' '}
+                  in your <strong>Inbox</strong> or <strong>Spam / Junk</strong> folder and click the link to unlock your station.
                 </p>
               </div>
               <div className="flex flex-col sm:flex-row gap-2.5">
@@ -453,22 +513,35 @@ export function AuthView({
                   type="button"
                   variant="outline"
                   size="lg"
-                  disabled={submitting}
+                  disabled={submitting || resendCooldown > 0}
                   onClick={handleResendVerification}
                 >
-                  <span>Resend Email</span>
+                  <span>
+                    {resendCooldown > 0 ? `Resend (${resendCooldown}s)` : 'Resend Email'}
+                  </span>
                 </Button>
               </div>
-              <Button
-                type="button"
-                variant="outline"
-                size="md"
-                onClick={handleSwitchAccount}
-                className="w-full"
-              >
-                <LogOut className="w-4 h-4" />
-                <span>Sign Out / Use Different Email</span>
-              </Button>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="md"
+                  disabled={submitting}
+                  onClick={handleGoogleLogin}
+                >
+                  <span>Continue with Google Instead</span>
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="md"
+                  onClick={handleSwitchAccount}
+                >
+                  <LogOut className="w-4 h-4" />
+                  <span>Use Different Email</span>
+                </Button>
+              </div>
             </div>
           )}
 

@@ -100,6 +100,11 @@ export function formatFirebaseUiError(err: unknown): string {
     return 'Sign-in popup was blocked by your browser. Please allow popups for this site and try again.';
   }
 
+  if (raw.includes('auth/unauthorized-continue-uri') || raw.includes('auth/invalid-continue-uri')) {
+    const host = typeof window !== 'undefined' ? window.location.hostname : 'this domain';
+    return `Domain "${host}" is not yet authorized in Firebase Authentication. Add "${host}" at https://console.firebase.google.com/project/${FIREBASE_PROJECT_ID}/authentication/settings`;
+  }
+
   try {
     const parsed = JSON.parse(raw) as Partial<FirestoreErrorInfo>;
     if (parsed && typeof parsed.error === 'string') {
